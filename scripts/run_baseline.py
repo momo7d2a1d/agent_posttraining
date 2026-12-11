@@ -84,6 +84,45 @@ def print_summary(summary: dict, failure_counts: Counter) -> None:
     print("=" * 56)
 
 
+def take_sample(tasks, limit: int | None):
+    """从任务里取样本，limit 为 None 时全部返回。
+
+    按（难度, 类型）轮流取：先取各类型的第一档难度，再取第二档，依此类推。
+    这样小样本也能覆盖到不同的任务类型——直接取前 N 道的话，
+    这 N 道会全部落在同一个类型上（任务列表按类型排序），冒烟测试就测不到其他类型了。
+
+    Args:
+        tasks: 全部任务。
+        limit: 最多取几道题。
+
+    Returns:
+        取出来的任务。
+    """
+    if limit is None:
+        return tasks
+
+    groups: dict[tuple, list] = {}
+    for task in tasks:
+        groups.setdefault((task.task_type, task.difficulty), []).append(task)
+    # 按（难度, 类型）排序：同一档难度里各类型轮流出现。
+    ordered_groups = [groups[key] for key in sorted(groups, key=lambda key: (key[1], key[0]))]
+
+    picked = []
+    round_index = 0
+    while len(picked) < limit:
+        added = False
+        for group in ordered_groups:
+            if round_index < len(group):
+                picked.append(group[round_index])
+                added = True
+                if len(picked) == limit:
+                    break
+        if not added:
+            break
+        round_index += 1
+    return picked
+
+
 def main() -> None:
     """解析命令行参数，跑评测，打印并保存结果。"""
     parser = argparse.ArgumentParser(description="在评测集上跑 baseline")
@@ -91,16 +130,14 @@ def main() -> None:
     parser.add_argument("--split", default="eval", choices=["train", "eval", "heldout"], help="用哪个划分评测")
     parser.add_argument("--per-combo", type=int, default=10, help="每种（类型 × 难度）组合几道题，默认 10 即 150 道")
     parser.add_argument("--seed", type=int, default=0, help="生成题目的随机种子")
-    parser.add_argument("--limit", type=int, default=None, help="只跑前 N 道题，冒烟测试用")
+    parser.add_argument("--limit", type=int, default=None, help="只跑 N 道题（按类型和难度轮流取），冒烟测试用")
     parser.add_argument("--device", default="cpu", help="cpu 或 cuda")
     parser.add_argument("--dtype", default=None, help="权重精度：float32、bfloat16 或 float16；不填用默认值")
     parser.add_argument("--max-new-tokens", type=int, default=512, help="单轮最多生成多少 token")
     parser.add_argument("--out", default=None, help="输出目录，保存 metrics.json 和 trajectories.jsonl")
     args = parser.parse_args()
 
-    tasks = generate_tasks(args.split, per_combo=args.per_combo, seed=args.seed)
-    if args.limit is not None:
-        tasks = tasks[: args.limit]
+    tasks = take_sample(generate_tasks(args.split, per_combo=args.per_combo, seed=args.seed), args.limit)
     print(f"评测集：{args.split}，共 {len(tasks)} 道题")
 
     dtype = getattr(torch, args.dtype) if args.dtype else None

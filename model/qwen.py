@@ -1,4 +1,4 @@
-"""Qwen3 适配器：把模型接到 run_episode 的 ModelFn 接口上。
+"""Qwen3.5 适配器：把模型接到 run_episode 的 ModelFn 接口上。
 
 模型加载和生成需要 transformers，所以这个文件和 qwen_format.py 分开——
 解析逻辑不依赖模型，可以脱离模型单独测试。
@@ -7,15 +7,15 @@
 """
 
 import torch
-from transformers import AutoModelForCausalLM, AutoTokenizer
+from transformers import AutoModelForImageTextToText, AutoTokenizer
 
 from sandbox import ModelOutput
 
-from .qwen_format import parse_model_output
+from .qwen_format import parse_model_output, to_template_messages
 
 
 class QwenModel:
-    """Qwen3-1.7B 的推理适配器，满足 ModelFn 签名 ``(messages, tools) -> ModelOutput``。
+    """Qwen3.5 的推理适配器，满足 ModelFn 签名 ``(messages, tools) -> ModelOutput``。
 
     **无状态**：每次调用都从 messages 重新渲染 prompt，不保留任何对话记忆，
     所以同一个实例可以安全地用于多道题。
@@ -32,7 +32,10 @@ class QwenModel:
         self.device = device
         self.max_new_tokens = max_new_tokens
         self.tokenizer = AutoTokenizer.from_pretrained(model_path)
-        self.model = AutoModelForCausalLM.from_pretrained(model_path, dtype=dtype)
+        # Qwen3.5 的权重是「语言模型 + 视觉塔」的多模态布局，键名是 model.language_model.*，
+        # 只有 ForConditionalGeneration 能对上。用纯文本的 ForCausalLM 加载会漏掉权重。
+        # 我们不做视觉任务，视觉塔只是白占一点显存。
+        self.model = AutoModelForImageTextToText.from_pretrained(model_path, dtype=dtype)
         self.model.to(device)
         # 推理模式：关掉 dropout 等只在训练时启用的行为。
         self.model.eval()
@@ -47,7 +50,7 @@ class QwenModel:
         所以这个参数不要改。
         """
         return self.tokenizer.apply_chat_template(
-            messages,
+            to_template_messages(messages),
             tools=tools,
             tokenize=False,
             add_generation_prompt=True,
@@ -66,6 +69,10 @@ class QwenModel:
                 **inputs,
                 max_new_tokens=self.max_new_tokens,
                 do_sample=False,
+                # 结束符必须显式传：魔搭上的 Qwen3.5 仓库没有 generation_config.json，
+                # 模型自己不知道该在 <|im_end|> 停下，不传的话会一直生成下去、
+                # 把对话重复一遍（实测遇到过）。
+                eos_token_id=self.tokenizer.eos_token_id,
                 pad_token_id=self.tokenizer.pad_token_id,
             )
         # 只解码新生成的部分，输入的 prompt 不需要。
@@ -75,6 +82,6 @@ class QwenModel:
     def __call__(self, messages: list[dict], tools: list[dict]) -> ModelOutput:
         """ModelFn 接口：输入消息和工具说明，输出 ModelOutput。"""
         text = self.generate(self.render_prompt(messages, tools))
-        output, malformed = parse_model_output(text)
+        output, malformed = parse_model_output(text, tools)
         self.malformed_blocks += len(malformed)
         return output

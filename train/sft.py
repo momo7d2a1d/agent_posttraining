@@ -15,6 +15,7 @@ import argparse
 import random
 import sys
 import time
+from collections import Counter
 from pathlib import Path
 
 # 直接运行脚本时，Python 只把 train/ 放进模块搜索路径，这里把项目根目录补上。
@@ -27,8 +28,25 @@ from transformers import AutoModelForImageTextToText, AutoTokenizer, get_cosine_
 
 from train.dataset import SFTDataset, collate, load_tools
 
-# LoRA 挂在线性层上，这些后缀覆盖注意力层和 MLP 层。
-LORA_TARGET_SUFFIXES = ("q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj")
+# LoRA 挂在线性层上。Qwen3.5 的语言模型是混合架构，注意力部分有两种：
+#   - 6 层标准注意力：self_attn.{q,k,v,o}_proj
+#   - 18 层线性注意力：linear_attn.{in_proj_a,in_proj_b,in_proj_qkv,in_proj_z,out_proj}
+# MLP 两种层都有：mlp.{gate,up,down}_proj
+# 线性注意力的投影也要挂上，否则 24 层里有 18 层的注意力部分是冻结的。
+LORA_TARGET_SUFFIXES = (
+    "q_proj",
+    "k_proj",
+    "v_proj",
+    "o_proj",
+    "gate_proj",
+    "up_proj",
+    "down_proj",
+    "in_proj_a",
+    "in_proj_b",
+    "in_proj_qkv",
+    "in_proj_z",
+    "out_proj",
+)
 
 
 def find_lora_targets(model) -> list[str]:
@@ -86,14 +104,14 @@ def main() -> None:
 
     model = AutoModelForImageTextToText.from_pretrained(args.model_path, dtype=torch.bfloat16)
     model.to("cuda")
-    # 梯度检查点省显存；它和 use_cache 互斥，所以先关掉缓存。
+    # 训练时用不到 KV 缓存，关掉省显存。
     model.config.use_cache = False
-    model.gradient_checkpointing_enable()
-    # 冻结的词嵌入层需要这个，否则梯度检查点拿不到输入的梯度。
-    model.enable_input_require_grads()
+    # 不开梯度检查点：transformers 5.27 会为它去 HuggingFace 下载激活检查点算子，
+    # 云端连不上 HF 会直接报错。而我们 batch 1、序列最长不到 1500，显存本来就不紧张。
 
     targets = find_lora_targets(model)
-    print(f"LoRA 挂载 {len(targets)} 个线性层", flush=True)
+    by_suffix = Counter(name.rsplit(".", 1)[-1] for name in targets)
+    print(f"LoRA 挂载 {len(targets)} 个线性层：{dict(by_suffix)}", flush=True)
     model = get_peft_model(
         model,
         LoraConfig(

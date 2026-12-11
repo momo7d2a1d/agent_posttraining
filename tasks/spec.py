@@ -58,6 +58,24 @@ class CallSpec(BaseModel):
             arguments["reason"] = DEFAULT_REFUND_REASON
         return arguments
 
+    def matches(self, tool: str, arguments: dict) -> bool:
+        """判断一次真实调用是否符合这个规格。评估器用它判断「调用算不算数」。
+
+        Args:
+            tool: 实际调用的工具名。
+            arguments: 实际调用的参数。
+
+        Returns:
+            工具名相同，且规格里写明的订单号、金额都对得上。
+        """
+        if tool != self.tool:
+            return False
+        if self.order_id is not None and arguments.get("order_id") != self.order_id:
+            return False
+        if self.amount is not None and arguments.get("amount") != self.amount:
+            return False
+        return True
+
 
 class HiddenInfo(BaseModel):
     """用户知道、但一开始没说的信息。

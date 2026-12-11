@@ -68,6 +68,27 @@ def find_lora_targets(model) -> list[str]:
     ]
 
 
+def enable_training_mode(model) -> None:
+    """把模型切到训练模式。
+
+    transformers 5.27 的 ``train()`` 会顺手去 HuggingFace 下载激活算子，
+    云端连不上 HF 时直接抛 ValueError。算子只是加速优化，训练不依赖它，
+    所以捕获这个错误后直接设置各模块的 ``training`` 标志——
+    这正是 ``nn.Module.train()`` 做的事，只是不触发算子切换。
+
+    Args:
+        model: 模型。
+    """
+    try:
+        model.train()
+    except ValueError as error:
+        if "kernels" not in str(error):
+            raise
+        print("Hub 算子不可用（云端连不上 HuggingFace），回退到参考实现", flush=True)
+        for module in model.modules():
+            module.training = True
+
+
 def main() -> None:
     """解析参数、训练、保存 adapter。"""
     parser = argparse.ArgumentParser(description="LoRA 监督微调")
@@ -137,7 +158,7 @@ def main() -> None:
     optimizer = torch.optim.AdamW([param for param in model.parameters() if param.requires_grad], lr=args.learning_rate)
     scheduler = get_cosine_schedule_with_warmup(optimizer, int(total_steps * 0.03), total_steps)
 
-    model.train()
+    enable_training_mode(model)
     optimizer.zero_grad()
     global_step = 0
     started = time.time()

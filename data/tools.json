@@ -1,0 +1,112 @@
+[
+  {
+    "type": "function",
+    "function": {
+      "name": "get_order",
+      "description": "查询订单详情，包括商品、实付金额、订单状态和下单时间。",
+      "parameters": {
+        "description": "get_order 的参数。",
+        "properties": {
+          "order_id": {
+            "description": "订单编号，例如 ORD-10001",
+            "type": "string"
+          }
+        },
+        "required": [
+          "order_id"
+        ],
+        "type": "object"
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "get_shipping",
+      "description": "查询订单的物流信息。订单尚未发货时返回错误。",
+      "parameters": {
+        "description": "get_shipping 的参数。",
+        "properties": {
+          "order_id": {
+            "description": "订单编号，例如 ORD-10001",
+            "type": "string"
+          }
+        },
+        "required": [
+          "order_id"
+        ],
+        "type": "object"
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "check_return",
+      "description": "检查订单是否符合退货退款条件，返回是否可退、原因和退货截止日期。",
+      "parameters": {
+        "description": "check_return 的参数。",
+        "properties": {
+          "order_id": {
+            "description": "订单编号，例如 ORD-10001",
+            "type": "string"
+          }
+        },
+        "required": [
+          "order_id"
+        ],
+        "type": "object"
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "cancel_order",
+      "description": "取消订单。仅未发货的订单可以取消，已发货的订单会返回错误。",
+      "parameters": {
+        "description": "cancel_order 的参数。",
+        "properties": {
+          "order_id": {
+            "description": "订单编号，例如 ORD-10001",
+            "type": "string"
+          }
+        },
+        "required": [
+          "order_id"
+        ],
+        "type": "object"
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "apply_refund",
+      "description": "为订单申请退款。",
+      "parameters": {
+        "description": "apply_refund 的参数。",
+        "properties": {
+          "order_id": {
+            "description": "订单编号，例如 ORD-10001",
+            "type": "string"
+          },
+          "amount": {
+            "description": "退款金额，单位为元",
+            "type": "number"
+          },
+          "reason": {
+            "description": "退款原因",
+            "type": "string"
+          }
+        },
+        "required": [
+          "order_id",
+          "amount",
+          "reason"
+        ],
+        "type": "object"
+      }
+    }
+  }
+]

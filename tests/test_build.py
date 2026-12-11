@@ -1,0 +1,108 @@
+"""数据构建测试：验证三份数据的正确性。
+
+最关键的两条：
+
+1. SFT 的每条轨迹必须成功——训练数据里不能有错误示范；
+2. DPO 的每个偏好对里，chosen 是成功轨迹上的动作，rejected 换上去之后评估结果必须更差。
+
+第 2 条用「模拟」来验证：把某一轮换成错误动作，后面继续按标准答案做，
+然后看评估结果。注意「更差」不等于「失败」——重复调用只是浪费，任务照样能完成，
+但重复调用数会变多。
+"""
+
+import json
+
+import pytest
+
+from datagen import build_dpo, build_sft, simulate_with_action
+from datagen.negatives import HARD_NEGATIVES
+from eval import TaskResult, evaluate
+from tasks import generate_tasks
+from tasks.oracle import build_oracle_trajectory
+
+
+@pytest.fixture(scope="module")
+def tasks():
+    """30 道训练题（每种组合 2 道），整个模块共用。"""
+    return generate_tasks("train", per_combo=2)
+
+
+def _is_worse(rejected: TaskResult, chosen: TaskResult) -> bool:
+    """负样本的评估结果是否比正确动作差。
+
+    更差指三种情况之一：任务失败了、调用更浪费了、违反政策了。
+    """
+    if chosen.success and not rejected.success:
+        return True
+    return (
+        rejected.irrelevant_calls > chosen.irrelevant_calls
+        or rejected.redundant_calls > chosen.redundant_calls
+        or len(rejected.policy_violations) > len(chosen.policy_violations)
+    )
+
+
+def _task_of(tasks, task_id):
+    """按编号找任务。"""
+    return next(task for task in tasks if task.task_id == task_id)
+
+
+def test_sft_trajectories_all_succeed(tasks):
+    """SFT 数据的每条轨迹，用评估器跑一遍必须成功。"""
+    for record in build_sft(tasks):
+        task = _task_of(tasks, record["task_id"])
+        trajectory, db = build_oracle_trajectory(task)
+        result = evaluate(task, trajectory, db)
+        assert result.success, f"{task.task_id}: {result.failure_details}"
+
+
+def test_hard_negatives_make_the_result_worse(tasks):
+    """每个困难负样本换上去之后，评估结果必须比正确动作差。"""
+    pairs = build_dpo(tasks, "hard")
+    assert pairs
+    for pair in pairs:
+        task = _task_of(tasks, pair["task_id"])
+        chosen_trajectory, chosen_db = build_oracle_trajectory(task)
+        chosen_result = evaluate(task, chosen_trajectory, chosen_db)
+        rejected_result, _ = simulate_with_action(task, pair["turn"], pair["rejected"][0])
+        assert _is_worse(rejected_result, chosen_result), (
+            f"{pair['task_id']} 第 {pair['turn']} 轮 {pair['negative_type']} 没有让结果变差：{rejected_result}"
+        )
+
+
+def test_random_negatives_make_the_result_worse(tasks):
+    """随机负样本同理。"""
+    pairs = build_dpo(tasks, "random")
+    assert pairs
+    for pair in pairs:
+        task = _task_of(tasks, pair["task_id"])
+        chosen_trajectory, chosen_db = build_oracle_trajectory(task)
+        chosen_result = evaluate(task, chosen_trajectory, chosen_db)
+        rejected_result, _ = simulate_with_action(task, pair["turn"], pair["rejected"][0])
+        assert _is_worse(rejected_result, chosen_result), f"{pair['task_id']} 第 {pair['turn']} 轮"
+
+
+def test_every_negative_type_appears(tasks):
+    """8 类负样本都要有样本，否则某一类错误就没被覆盖到。"""
+    types = {pair["negative_type"] for pair in build_dpo(tasks, "hard")}
+    assert types == set(HARD_NEGATIVES)
+
+
+def test_pairs_share_the_same_prompt(tasks):
+    """偏好对的两个动作必须对应同一个局面。"""
+    for pair in build_dpo(tasks, "hard"):
+        assert pair["prompt"][-1]["role"] in ("user", "tool")
+        assert pair["chosen"][0]["role"] == "assistant"
+        assert pair["rejected"][0]["role"] == "assistant"
+        assert pair["chosen"][0] != pair["rejected"][0]
+
+
+def test_build_is_deterministic(tasks):
+    """同样的参数两次构建必须完全相同，否则训练数据无法复现。"""
+    assert build_dpo(tasks, "random", seed=0) == build_dpo(tasks, "random", seed=0)
+    assert build_sft(tasks) == build_sft(tasks)
+
+
+def test_records_survive_json_round_trip(tasks):
+    """数据要能存成 JSON 再读回来。"""
+    for record in build_sft(tasks)[:3] + build_dpo(tasks, "hard")[:3]:
+        assert json.loads(json.dumps(record, ensure_ascii=False)) == record

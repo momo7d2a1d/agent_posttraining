@@ -174,9 +174,11 @@ def evaluate(task: TaskSpec, trajectory: Trajectory, db: Database) -> TaskResult
     if actual_refunds != task.expected_refunds:
         _add(reasons, details, FINAL_STATE_MISMATCH, f"退款记录期望 {task.expected_refunds}，实际 {actual_refunds}")
 
-    # ③ 必需调用。工具选择和参数分开统计，而且不论成败：
-    # 模型选对了工具但订单号填错导致调用失败，工具选择这一项仍然应该算对——
-    # 「选工具」和「填参数」是两件事，混在一起就看不出问题出在哪。
+    # ③ 必需调用。
+    # 工具选择和参数分开统计，而且不论成败：模型选对了工具但订单号填错导致调用失败，
+    # 工具选择这一项仍然应该算对——「选工具」和「填参数」是两件事，混在一起就看不出问题出在哪。
+    # 但「任务成功」要求必需调用真的成功执行过：只调了一次、工具报错、然后就放弃，
+    # 任务并没有完成（异常恢复类任务里这种情况很常见）。
     tool_hits = 0
     argument_hits = 0
     for spec in task.required_calls:
@@ -184,8 +186,9 @@ def evaluate(task: TaskSpec, trajectory: Trajectory, db: Database) -> TaskResult
             tool_hits += 1
         if any(spec.matches(record.name, record.arguments) for record in records):
             argument_hits += 1
-        else:
-            _add(reasons, details, MISSING_REQUIRED_CALL, f"缺少必需调用 {spec.tool}（订单 {spec.order_id}）")
+        succeeded = any(spec.matches(record.name, record.arguments) and record.result.ok for record in records)
+        if not succeeded:
+            _add(reasons, details, MISSING_REQUIRED_CALL, f"缺少成功的必需调用 {spec.tool}（订单 {spec.order_id}）")
 
     # ④ 禁止调用
     for record in records:

@@ -182,6 +182,30 @@ def build_final_reply(task: TaskSpec, records: list[ToolCallRecord], rng: random
     return "已处理完成。"
 
 
+def build_oracle_outputs(task: TaskSpec) -> list[ModelOutput]:
+    """标准答案每一轮的模型输出。
+
+    单独抽出来，是为了能在某一轮替换成错误动作、模拟「模型做错一步之后继续按正确方式做」
+    的情况——M4 用它验证负样本确实会让任务失败。
+
+    Args:
+        task: 任务。
+
+    Returns:
+        每一轮的 ModelOutput，最后一个是占位的最终回复。
+    """
+    outputs: list[ModelOutput] = []
+    if task.require_ask_before_tools:
+        outputs.append(ModelOutput(content=build_ask_message(task)))
+    for index, spec in enumerate(build_call_sequence(task)):
+        outputs.append(
+            ModelOutput(tool_calls=[ToolCall(id=f"oracle-{index}", name=spec.tool, arguments=spec.to_arguments())])
+        )
+    # 最终回复要看过工具结果才能写，所以这里先放一个占位，build_oracle_trajectory 跑完再换掉。
+    outputs.append(ModelOutput(content="占位"))
+    return outputs
+
+
 def build_oracle_trajectory(task: TaskSpec, seed: int = 0) -> tuple[Trajectory, Database]:
     """生成一道题的标准答案轨迹。
 
@@ -194,18 +218,8 @@ def build_oracle_trajectory(task: TaskSpec, seed: int = 0) -> tuple[Trajectory, 
     """
     rng = random.Random(f"oracle|{task.task_id}|{seed}")
 
-    outputs: list[ModelOutput] = []
-    if task.require_ask_before_tools:
-        outputs.append(ModelOutput(content=build_ask_message(task)))
-    for index, spec in enumerate(build_call_sequence(task)):
-        outputs.append(
-            ModelOutput(tool_calls=[ToolCall(id=f"oracle-{index}", name=spec.tool, arguments=spec.to_arguments())])
-        )
-    # 最终回复要看过工具结果才能写，所以这里先放一个占位，跑完再换掉。
-    outputs.append(ModelOutput(content="占位"))
-
     # 脚本化模型就是一个「按顺序弹出预设输出」的函数，不需要单独定义类。
-    steps = list(outputs)
+    steps = list(build_oracle_outputs(task))
 
     def model(messages: list[dict], tools: list[dict]) -> ModelOutput:
         """按顺序弹出预设输出，充当一次模型调用。"""

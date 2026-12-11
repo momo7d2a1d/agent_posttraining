@@ -6,3 +6,5 @@
 torch>=2.0
 # 分词器、chat template、模型结构
 transformers>=4.51
+# LoRA：训练时挂 adapter，评测时也要用它把 adapter 装回基础模型
+peft>=0.14

@@ -7,6 +7,7 @@
 """
 
 import torch
+from peft import PeftModel
 from transformers import AutoModelForImageTextToText, AutoTokenizer
 
 from sandbox import ModelOutput
@@ -21,13 +22,21 @@ class QwenModel:
     所以同一个实例可以安全地用于多道题。
     """
 
-    def __init__(self, model_path: str, device: str = "cpu", dtype=None, max_new_tokens: int = 512) -> None:
+    def __init__(
+        self,
+        model_path: str,
+        device: str = "cpu",
+        dtype=None,
+        max_new_tokens: int = 512,
+        adapter_path: str | None = None,
+    ) -> None:
         """
         Args:
             model_path: 模型目录，本地路径或模型仓库名。
             device: 推理设备，``cpu`` 或 ``cuda``。
             dtype: 权重精度。CPU 用默认值（float32）即可，GPU 建议 bfloat16。
             max_new_tokens: 单轮最多生成多少 token。工具调用和回复都很短，512 足够。
+            adapter_path: LoRA adapter 目录。SFT 和 DPO 产出的是 adapter，评测时挂在基础模型上。
         """
         self.device = device
         self.max_new_tokens = max_new_tokens
@@ -36,6 +45,8 @@ class QwenModel:
         # 只有 ForConditionalGeneration 能对上。用纯文本的 ForCausalLM 加载会漏掉权重。
         # 我们不做视觉任务，视觉塔只是白占一点显存。
         self.model = AutoModelForImageTextToText.from_pretrained(model_path, dtype=dtype)
+        if adapter_path is not None:
+            self.model = PeftModel.from_pretrained(self.model, adapter_path)
         self.model.to(device)
         # 推理模式：关掉 dropout 等只在训练时启用的行为。
         self.model.eval()

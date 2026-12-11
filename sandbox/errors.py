@@ -1,0 +1,52 @@
+"""工具错误码与异常。
+
+把「失败」也当成一种结构化数据，而不是随手 raise 一个带中文文案的异常：
+
+- 失败要原样回填给模型看，模型需要读到错误码才能决定怎么恢复；
+- M2 的评估器要按错误码统计失败模式（订单不存在 / 取消已发货 / 临时故障……），
+  靠匹配中文文案是统计不准的。
+"""
+
+from enum import Enum
+
+
+class ErrorCode(str, Enum):
+    """工具可能返回的错误码。继承 str 是为了能直接放进 JSON 而不必手动转换。"""
+
+    # --- 环境自身的错误：模型的调用方式不对 ---
+    UNKNOWN_TOOL = "UNKNOWN_TOOL"  # 调用了不存在的工具
+    INVALID_ARGUMENT = "INVALID_ARGUMENT"  # 参数缺失或类型不对
+
+    # --- 硬约束：业务上做不到的操作 ---
+    ORDER_NOT_FOUND = "ORDER_NOT_FOUND"  # 订单号不存在
+    NOT_SHIPPED = "NOT_SHIPPED"  # 查了尚未发货订单的物流
+    CANNOT_CANCEL = "CANNOT_CANCEL"  # 取消已发货 / 已签收的订单
+    ORDER_CANCELLED = "ORDER_CANCELLED"  # 对已取消的订单退款，或查它的物流
+    ORDER_ALREADY_CANCELLED = "ORDER_ALREADY_CANCELLED"  # 重复取消
+    ORDER_ALREADY_REFUNDED = "ORDER_ALREADY_REFUNDED"  # 重复退款，或取消已退款的订单
+    INVALID_AMOUNT = "INVALID_AMOUNT"  # 退款金额越界（<=0 或超过实付金额）
+
+    # --- 故障注入专用 ---
+    TEMPORARY_FAILURE = "TEMPORARY_FAILURE"  # 临时故障，模型应当重试
+
+
+class ToolError(Exception):
+    """工具 handler 内部抛出的异常。
+
+    只在 sandbox 内部流转：handler 遇到不合法的操作时 raise，
+    由 Sandbox.execute 捕获并转换成 ToolResult。模型看到的永远是 ToolResult，
+    不会看到 Python 异常。
+    """
+
+    def __init__(self, code: ErrorCode, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+    def to_dict(self) -> dict:
+        """转成回填给模型的 JSON 结构。
+
+        注意：目前 Sandbox._error 是自己拼的字典，没有调用这个方法，
+        所以这个方法暂时没有被使用，可以删掉。
+        """
+        return {"code": self.code.value, "message": self.message}

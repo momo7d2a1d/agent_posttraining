@@ -25,7 +25,7 @@ class Fault(BaseModel):
     这正是「异常恢复」要测的东西。
     """
 
-    tool: str = Field(description="触发故障的工具名")
-    call_index: int = Field(description="该工具的第几次调用时触发，从 1 开始")
-    code: ErrorCode
-    message: str
+    tool: str = Field(description="触发故障的工具名")  # 例如 "get_shipping"
+    call_index: int = Field(description="该工具的第几次调用时触发，从 1 开始")  # 1 表示第一次调用就失败
+    code: ErrorCode  # 注入的错误码，通常用 TEMPORARY_FAILURE
+    message: str  # 注入的中文错误说明，模型会读到它

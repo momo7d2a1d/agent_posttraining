@@ -1,0 +1,235 @@
+"""任务生成器测试。
+
+验证四件事：
+
+1. 15 种（类型 × 难度）组合都能生成题目，编号唯一；
+2. 生成是确定性的，同样的参数两次生成完全相同，扩充数量不影响已有题目；
+3. 不同划分之间的商品、订单号、日期互不重叠；
+4. 每道题自洽：按标准答案的调用顺序重放一遍，必须成功到达期望终态。
+
+第 4 条最重要。如果生成器造出的题目「标准答案跑不通」，说明题目和答案对不上，
+后面训练出来的模型会学到错误的行为，而且这个错误很难被发现。
+"""
+
+import pytest
+
+from helpers import ScriptedModel
+from sandbox import ModelOutput, Sandbox, ToolCall, run_episode
+from tasks import TaskType, build_system_prompt, generate_tasks, make_user_simulator
+from tasks.generators.no_call import ALL_TOOLS
+
+
+@pytest.fixture(scope="module")
+def train_tasks():
+    """一次生成 30 道训练题（每种组合 2 道），整个模块共用。"""
+    return generate_tasks("train", per_combo=2)
+
+
+def of_type(tasks, task_type):
+    """筛出某一类任务。"""
+    return [task for task in tasks if task.task_type is task_type]
+
+
+def replay(task):
+    """按标准答案重放一遍，返回轨迹和执行完的环境。
+
+    重放顺序：
+
+    1. 需要先问的任务，模型先问一句（用户模拟器会给出隐藏信息）；
+    2. 每个必需调用之前，如果有对应的「预期失败调用」，先让它失败一次；
+    3. 最后给一句回复，正常结束。
+
+    Returns:
+        (轨迹, 执行完的沙盒)。
+    """
+    outputs = []
+    if task.require_ask_before_tools:
+        outputs.append(ModelOutput(content="请问您的订单号是多少？您希望我帮您做什么？"))
+
+    remaining_failed = list(task.expected_failed_calls)
+    calls = []
+    for spec in task.required_calls:
+        failed = next((item for item in remaining_failed if item.tool == spec.tool), None)
+        if failed is not None:
+            calls.append(failed)
+            remaining_failed.remove(failed)
+        calls.append(spec)
+
+    for index, spec in enumerate(calls):
+        outputs.append(
+            ModelOutput(tool_calls=[ToolCall(id=f"c{index}", name=spec.tool, arguments=spec.to_arguments())])
+        )
+    outputs.append(ModelOutput(content="已处理完成。"))
+
+    env = Sandbox(task.db, task.policy, faults=task.faults)
+    simulator = make_user_simulator(task) if task.hidden_info else None
+    trajectory = run_episode(
+        env,
+        ScriptedModel(outputs),
+        build_system_prompt(task.policy),
+        task.user_message,
+        max_turns=task.max_turns,
+        user_simulator=simulator,
+    )
+    return trajectory, env
+
+
+# --- 覆盖率与编号 -------------------------------------------------------------
+
+
+def test_all_combinations_are_generated(train_tasks):
+    """5 类任务 × 3 档难度 = 15 种组合，每种 2 道，共 30 道。"""
+    assert len(train_tasks) == 30
+    combos = {(task.task_type, task.difficulty) for task in train_tasks}
+    assert combos == {(task_type, difficulty) for task_type in TaskType for difficulty in (1, 2, 3)}
+
+
+def test_task_ids_are_unique(train_tasks):
+    """任务编号不能重复，否则评测结果会互相覆盖。"""
+    assert len({task.task_id for task in train_tasks}) == len(train_tasks)
+
+
+def test_unknown_split_is_rejected():
+    """写错划分名要立刻报错，不能悄悄生成一批错的题目。"""
+    with pytest.raises(ValueError):
+        generate_tasks("validation", per_combo=1)
+
+
+# --- 可复现性 -----------------------------------------------------------------
+
+
+def test_generation_is_reproducible():
+    """同样的参数两次生成必须完全相同，否则实验无法重跑。"""
+    assert generate_tasks("train", per_combo=2) == generate_tasks("train", per_combo=2)
+
+
+def test_different_seeds_give_different_tasks():
+    """不同种子必须生成不同的题目，否则扩充数据集时只能得到重复题。"""
+    assert generate_tasks("train", per_combo=2, seed=0) != generate_tasks("train", per_combo=2, seed=1)
+
+
+def test_expanding_does_not_change_existing_tasks():
+    """把每种组合从 2 道扩到 5 道，原来的 2 道必须原封不动。
+
+    这条保证了数据集可以逐步扩充，不用推翻重造。
+    """
+    small = generate_tasks("train", per_combo=2)
+    large = generate_tasks("train", per_combo=5)
+    for task in small:
+        assert [item for item in large if item.task_id == task.task_id] == [task]
+
+
+# --- 划分之间不重叠 -----------------------------------------------------------
+
+
+def test_splits_do_not_share_entities():
+    """三个划分的商品、订单号、日期必须两两不重叠。
+
+    重叠就意味着评测时模型可能「见过」训练时的东西，泛化结论就不可信了。
+    """
+    splits = {name: generate_tasks(name, per_combo=3) for name in ("train", "eval", "heldout")}
+
+    def products(tasks):
+        """收集一批任务里出现过的所有商品名称。"""
+        return {item.name for task in tasks for order in task.db.orders.values() for item in order.items}
+
+    def order_ids(tasks):
+        """收集一批任务里出现过的所有订单号。"""
+        return {order.order_id for task in tasks for order in task.db.orders.values()}
+
+    def dates(tasks):
+        """收集一批任务里用到的所有「今天」。"""
+        return {task.db.current_date for task in tasks}
+
+    names = list(splits)
+    for index, first in enumerate(names):
+        for second in names[index + 1 :]:
+            assert products(splits[first]).isdisjoint(products(splits[second])), f"{first} 与 {second} 的商品重叠"
+            assert order_ids(splits[first]).isdisjoint(order_ids(splits[second])), f"{first} 与 {second} 的订单号重叠"
+            assert dates(splits[first]).isdisjoint(dates(splits[second])), f"{first} 与 {second} 的日期重叠"
+
+
+# --- 各类型任务的结构 ---------------------------------------------------------
+
+
+def test_simple_call_only_needs_query_tools(train_tasks):
+    """简单调用只需要查询类工具，不会改动数据库。"""
+    for task in of_type(train_tasks, TaskType.SIMPLE_CALL):
+        assert {spec.tool for spec in task.required_calls} <= {"get_order", "get_shipping"}
+        assert task.expected_orders == {}
+        assert task.expected_refunds == {}
+
+
+def test_conditional_requires_status_check(train_tasks):
+    """条件分支必须先查订单状态——不查就无从判断走哪个分支。"""
+    for task in of_type(train_tasks, TaskType.CONDITIONAL_BRANCH):
+        assert task.required_calls[0].tool == "get_order"
+        assert len(task.required_calls) >= 2
+
+
+def test_missing_info_requires_asking(train_tasks):
+    """信息缺失类任务：用户消息里确实缺信息，并且要求先问再动手。"""
+    for task in of_type(train_tasks, TaskType.MISSING_INFO):
+        assert task.hidden_info
+        assert task.require_ask_before_tools is True
+        for info in task.hidden_info:
+            # 隐藏信息的值不能出现在用户消息里，否则「缺失」就不成立了。
+            assert info.value not in task.user_message
+
+
+def test_no_call_forbids_every_tool(train_tasks):
+    """无须调用类任务：不要求任何调用，5 个工具全部禁止。"""
+    for task in of_type(train_tasks, TaskType.NO_CALL_NEEDED):
+        assert task.required_calls == []
+        assert task.optional_calls == []
+        assert {spec.tool for spec in task.forbidden_calls} == set(ALL_TOOLS)
+
+
+def test_error_recovery_injects_matching_faults(train_tasks):
+    """异常恢复类任务：注入的故障和预期失败的调用必须一一对应。"""
+    for task in of_type(train_tasks, TaskType.ERROR_RECOVERY):
+        assert task.faults
+        assert task.expected_failed_calls
+        assert {fault.tool for fault in task.faults} == {spec.tool for spec in task.expected_failed_calls}
+
+
+def test_expected_state_references_existing_orders(train_tasks):
+    """期望终态里提到的订单必须真的存在于初始数据库里，否则题目自相矛盾。"""
+    for task in train_tasks:
+        for order_id in list(task.expected_orders) + list(task.expected_refunds):
+            assert order_id in task.db.orders
+
+
+# --- 自洽性：标准答案必须跑得通 -----------------------------------------------
+
+
+@pytest.mark.parametrize("task_type", list(TaskType))
+@pytest.mark.parametrize("difficulty", [1, 2, 3])
+def test_every_task_is_self_consistent(train_tasks, task_type, difficulty):
+    """重放标准答案，验证三件事：调用成功情况符合预期、终态符合期望、任务正常结束。"""
+    tasks = [task for task in train_tasks if task.task_type is task_type and task.difficulty == difficulty]
+    assert tasks
+
+    for task in tasks:
+        trajectory, env = replay(task)
+
+        # 1. 预期失败的调用确实失败了，必需调用确实成功了，且参数对得上。
+        failed = [record for record in trajectory.tool_calls if not record.result.ok]
+        succeeded = [record for record in trajectory.tool_calls if record.result.ok]
+        assert len(failed) == len(task.expected_failed_calls), task.task_id
+        assert len(succeeded) == len(task.required_calls), task.task_id
+        for record, spec in zip(succeeded, task.required_calls):
+            assert record.name == spec.tool
+            if spec.order_id is not None:
+                assert record.arguments.get("order_id") == spec.order_id
+            if spec.amount is not None:
+                assert record.arguments.get("amount") == spec.amount
+
+        # 2. 终态符合期望：写进 expected_orders 的订单变成指定状态，其余保持不变。
+        for order_id, order in task.db.orders.items():
+            expected_status = task.expected_orders.get(order_id, order.status)
+            assert env.db.orders[order_id].status is expected_status, task.task_id
+        assert {order_id: refund.amount for order_id, refund in env.db.refunds.items()} == task.expected_refunds
+
+        # 3. 任务正常结束，而不是耗尽轮数。
+        assert trajectory.stopped_reason == "final_reply", task.task_id

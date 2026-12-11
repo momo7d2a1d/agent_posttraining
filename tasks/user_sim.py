@@ -1,0 +1,66 @@
+"""用户模拟器：在「信息缺失」类任务里扮演用户，回答模型的问题。
+
+为什么需要它：信息缺失类任务要考察模型「会不会先问」，而模型问完之后
+对话必须能继续下去，所以环境里得有一个「用户」来回答。
+
+规则化、确定性的，不用任何模型，理由和故障注入一样：
+同一个任务每次跑，模型面对的用户完全一样，实验结果才可复现。
+"""
+
+from sandbox import UserSimulator
+
+from .spec import HiddenInfo, TaskSpec
+
+# 判断「模型是不是在提问」的标志词。命中任意一个就算在提问。
+# 问号是最可靠的信号；疑问词是为了兜住「请问您的订单号是多少」这种没打问号的句子。
+QUESTION_MARKERS = ("？", "?", "吗", "呢", "请问", "哪个", "哪笔", "哪件", "什么", "多少", "是否")
+
+
+def is_asking(message: str) -> bool:
+    """判断模型这句话是不是在向用户提问。"""
+    return any(marker in message for marker in QUESTION_MARKERS)
+
+
+def make_user_simulator(task: TaskSpec) -> UserSimulator:
+    """为一个任务创建用户模拟器。
+
+    模拟器是有状态的：每个任务一份，记录哪些槽位还没揭示。
+    同一个任务跑多次必须重新调用这个函数，否则上一轮的揭示会漏到下一轮。
+
+    Args:
+        task: 任务；它的 hidden_info 决定用户知道哪些信息。
+
+    Returns:
+        符合 UserSimulator 签名的函数。模型没在提问、或者信息已经全部揭示过时返回 None，
+        表示对话结束。
+    """
+    pending: list[HiddenInfo] = list(task.hidden_info)
+
+    def simulator(messages: list[dict]) -> str | None:
+        """模型对用户说话时调用：判断它是否在提问、该揭示哪些信息。
+
+        Args:
+            messages: 当前全部消息，最后一条是模型刚说的话。
+
+        Returns:
+            用户的一句回复；不需要回答时返回 None，表示对话结束。
+        """
+        # run_episode 只在模型没有调用工具时才找模拟器，所以最后一条一定是模型对用户说的话。
+        last_message = messages[-1].get("content") or ""
+        if not is_asking(last_message):
+            return None
+        if not pending:
+            return None
+
+        # 模型可能一句话里问了多件事（订单号 + 要做什么），所以把所有被问到的槽位都揭示。
+        matched = [info for info in pending if any(keyword in last_message for keyword in info.keywords)]
+        if not matched:
+            # 兜底：模型确实在提问，但用词没命中任何槽位。
+            # 与其让对话卡死，不如把第一个还没说的信息给它。
+            matched = [pending[0]]
+
+        for info in matched:
+            pending.remove(info)
+        return "".join(info.answer for info in matched)
+
+    return simulator

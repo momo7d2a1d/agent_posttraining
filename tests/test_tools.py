@@ -61,6 +61,7 @@ def test_get_shipping_cancelled_order(env):
 
 
 def test_get_shipping_unknown_id(env):
+    """订单号不存在时，和其他工具一样先报 ORDER_NOT_FOUND。"""
     assert code(env.execute("get_shipping", {"order_id": "ORD-99999"})) == ErrorCode.ORDER_NOT_FOUND.value
 
 
@@ -139,6 +140,7 @@ def test_cancel_order_rejects_shipped_and_delivered(env):
 
 
 def test_cancel_order_rejects_refunded(env):
+    """已退款的订单不能再取消。"""
     assert code(env.execute("cancel_order", {"order_id": "ORD-10007"})) == ErrorCode.ORDER_ALREADY_REFUNDED.value
 
 

@@ -7,27 +7,10 @@
 
 import json
 
+from helpers import ScriptedModel
 from sandbox import ErrorCode, Fault, ModelOutput, OrderStatus, Sandbox, ToolCall, run_episode
 
 SYSTEM = "你是电商售后客服助手。"
-
-
-class ScriptedModel:
-    """脚本化模型：按预先排好的顺序逐轮返回 ModelOutput。
-
-    它满足 ModelFn 的签名 ``(messages, tools) -> ModelOutput``，所以可以直接传给
-    run_episode。真实模型接入时只要也满足这个签名，循环代码不用改。
-
-    seen_tools 记录模型最后一次看到的工具说明，用来验证循环确实把 schema 传给了模型。
-    """
-
-    def __init__(self, outputs):
-        self.outputs = list(outputs)
-        self.seen_tools = None
-
-    def __call__(self, messages, tools):
-        self.seen_tools = tools
-        return self.outputs.pop(0)
 
 
 def call(name, arguments, call_id="c1"):
@@ -136,6 +119,7 @@ def test_user_simulator_supplies_missing_info(env):
     replies = ["ORD-10001", None]
 
     def simulator(messages):
+        """第一次被问到时给出订单号，之后返回 None 表示对话结束。"""
         return replies.pop(0)
 
     model = ScriptedModel(

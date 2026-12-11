@@ -39,9 +39,14 @@ class ToolError(Exception):
     """
 
     def __init__(self, code: ErrorCode, message: str) -> None:
+        """
+        Args:
+            code: 错误码，评估器按它分类统计。
+            message: 给模型看的中文说明，要写清楚模型下一步可以怎么做。
+        """
         super().__init__(message)
-        self.code = code
-        self.message = message
+        self.code = code  # 错误码
+        self.message = message  # 给模型看的中文说明
 
     def to_dict(self) -> dict:
         """转成回填给模型的 JSON 结构。

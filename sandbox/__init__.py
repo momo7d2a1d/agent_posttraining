@@ -7,7 +7,7 @@
 from .env import Sandbox, ToolResult
 from .errors import ErrorCode, ToolError
 from .faults import Fault
-from .loop import ModelOutput, ToolCall, ToolCallRecord, Trajectory, run_episode
+from .loop import ModelFn, ModelOutput, ToolCall, ToolCallRecord, Trajectory, UserSimulator, run_episode
 from .state import Database, Item, Order, OrderStatus, Policy, Refund, Shipping
 from .tools import ECOMMERCE_TOOLS, ToolSpec
 
@@ -17,6 +17,7 @@ __all__ = [
     "ErrorCode",
     "Fault",
     "Item",
+    "ModelFn",
     "ModelOutput",
     "Order",
     "OrderStatus",
@@ -30,5 +31,6 @@ __all__ = [
     "ToolResult",
     "ToolSpec",
     "Trajectory",
+    "UserSimulator",
     "run_episode",
 ]

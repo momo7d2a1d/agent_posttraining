@@ -1,0 +1,66 @@
+"""任务生成器：按「任务类型 × 难度」批量造题。
+
+每种组合对应一个生成函数，登记在 GENERATORS 里。
+新增题目类型只要写函数、加登记，这个文件的其他部分不用改。
+
+生成是确定性的：题目内容只取决于 (seed, split, 类型, 难度, 序号)，
+所以多造几道题不会改变已经生成好的题目——这对数据集扩充很重要。
+"""
+
+import random
+from typing import Callable
+
+from ..spec import TaskSpec, TaskType
+from . import conditional, error_recovery, missing_info, no_call, simple_call
+from .common import SPLITS, GenContext
+
+# 生成函数的统一签名：(生成上下文, 该组合内的序号) -> 任务
+Generator = Callable[[GenContext, int], TaskSpec]
+
+# 15 种组合（5 类任务 × 3 档难度）到生成函数的映射。
+GENERATORS: dict[tuple[TaskType, int], Generator] = {
+    (TaskType.SIMPLE_CALL, 1): simple_call.gen_d1,
+    (TaskType.SIMPLE_CALL, 2): simple_call.gen_d2,
+    (TaskType.SIMPLE_CALL, 3): simple_call.gen_d3,
+    (TaskType.CONDITIONAL_BRANCH, 1): conditional.gen_d1,
+    (TaskType.CONDITIONAL_BRANCH, 2): conditional.gen_d2,
+    (TaskType.CONDITIONAL_BRANCH, 3): conditional.gen_d3,
+    (TaskType.MISSING_INFO, 1): missing_info.gen_d1,
+    (TaskType.MISSING_INFO, 2): missing_info.gen_d2,
+    (TaskType.MISSING_INFO, 3): missing_info.gen_d3,
+    (TaskType.NO_CALL_NEEDED, 1): no_call.gen_d1,
+    (TaskType.NO_CALL_NEEDED, 2): no_call.gen_d2,
+    (TaskType.NO_CALL_NEEDED, 3): no_call.gen_d3,
+    (TaskType.ERROR_RECOVERY, 1): error_recovery.gen_d1,
+    (TaskType.ERROR_RECOVERY, 2): error_recovery.gen_d2,
+    (TaskType.ERROR_RECOVERY, 3): error_recovery.gen_d3,
+}
+
+
+def generate_tasks(split: str, per_combo: int = 2, seed: int = 0) -> list[TaskSpec]:
+    """为每一种（任务类型 × 难度）组合生成 per_combo 道题。
+
+    Args:
+        split: 数据划分，train / eval / heldout。不同划分的实体互不重叠。
+        per_combo: 每种组合生成几道题。默认 2，15 种组合共 30 道，适合先做小样本验证。
+        seed: 随机种子。同样的 (split, per_combo, seed) 生成的题目完全相同。
+
+    Returns:
+        任务列表，按类型、难度、序号排序。
+
+    Raises:
+        ValueError: split 不是已知的划分。
+    """
+    if split not in SPLITS:
+        raise ValueError(f"未知的划分 {split}，可选：{', '.join(SPLITS)}")
+
+    tasks: list[TaskSpec] = []
+    for task_type in TaskType:
+        for difficulty in (1, 2, 3):
+            generator = GENERATORS[(task_type, difficulty)]
+            for index in range(per_combo):
+                # 每道题的随机数发生器单独播种，这样题目之间互不影响，
+                # 以后把 per_combo 从 2 改成 10，前 2 道题的内容不会变。
+                rng = random.Random(f"{seed}|{split}|{task_type.value}|{difficulty}|{index}")
+                tasks.append(generator(GenContext(rng=rng, split=split), index))
+    return tasks

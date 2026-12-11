@@ -34,25 +34,36 @@ from .state import Database, Order, OrderStatus, Policy, Refund
 # --- 参数模型 -----------------------------------------------------------------
 # 每个工具的参数单独一个类：pydantic 负责校验，同时 Field 的 description
 # 会进入导出的 JSON Schema，模型就是靠这段文字理解参数含义的。
+# 所以 description 不是写给人看的注释，而是 prompt 的一部分，要用模型能懂的话写。
 
 
 class GetOrderArgs(BaseModel):
+    """get_order 的参数。"""
+
     order_id: str = Field(description="订单编号，例如 ORD-10001")
 
 
 class GetShippingArgs(BaseModel):
+    """get_shipping 的参数。"""
+
     order_id: str = Field(description="订单编号，例如 ORD-10001")
 
 
 class CheckReturnArgs(BaseModel):
+    """check_return 的参数。"""
+
     order_id: str = Field(description="订单编号，例如 ORD-10001")
 
 
 class CancelOrderArgs(BaseModel):
+    """cancel_order 的参数。"""
+
     order_id: str = Field(description="订单编号，例如 ORD-10001")
 
 
 class ApplyRefundArgs(BaseModel):
+    """apply_refund 的参数。"""
+
     order_id: str = Field(description="订单编号，例如 ORD-10001")
     amount: float = Field(description="退款金额，单位为元")
     reason: str = Field(description="退款原因")

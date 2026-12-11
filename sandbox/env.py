@@ -30,9 +30,9 @@ class ToolResult(BaseModel):
     两种情况互斥，不存在「既成功又失败」的状态。
     """
 
-    ok: bool
-    data: dict | None = None
-    error: dict | None = None
+    ok: bool  # 本次调用是否成功
+    data: dict | None = None  # 成功时返回给模型的数据
+    error: dict | None = None  # 失败时的错误信息，形如 {"code": ..., "message": ...}
 
     def to_message_content(self) -> str:
         """转成 tool 消息里的 content 字符串。

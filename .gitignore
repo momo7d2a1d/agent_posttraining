@@ -1,5 +1,13 @@
+# 注意：.gitignore 不支持行内注释，# 只在行首才算注释，
+# 所以说明文字必须单独占一行，不能跟在规则后面。
+
+# 虚拟环境，几百 MB，不能进 git
 .venv/
+# Python 运行时生成的缓存目录
 __pycache__/
+# 编译后的字节码
 *.pyc
+# pytest 的缓存
 .pytest_cache/
+# PyCharm 的个人配置，换台机器没有意义
 .idea/

@@ -1,0 +1,80 @@
+"""Qwen3 适配器：把模型接到 run_episode 的 ModelFn 接口上。
+
+模型加载和生成需要 transformers，所以这个文件和 qwen_format.py 分开——
+解析逻辑不依赖模型，可以脱离模型单独测试。
+
+本机（CPU）和云端（GPU）用的是同一份代码，区别只在 device 和 dtype 两个参数。
+"""
+
+import torch
+from transformers import AutoModelForCausalLM, AutoTokenizer
+
+from sandbox import ModelOutput
+
+from .qwen_format import parse_model_output
+
+
+class QwenModel:
+    """Qwen3-1.7B 的推理适配器，满足 ModelFn 签名 ``(messages, tools) -> ModelOutput``。
+
+    **无状态**：每次调用都从 messages 重新渲染 prompt，不保留任何对话记忆，
+    所以同一个实例可以安全地用于多道题。
+    """
+
+    def __init__(self, model_path: str, device: str = "cpu", dtype=None, max_new_tokens: int = 512) -> None:
+        """
+        Args:
+            model_path: 模型目录，本地路径或模型仓库名。
+            device: 推理设备，``cpu`` 或 ``cuda``。
+            dtype: 权重精度。CPU 用默认值（float32）即可，GPU 建议 bfloat16。
+            max_new_tokens: 单轮最多生成多少 token。工具调用和回复都很短，512 足够。
+        """
+        self.device = device
+        self.max_new_tokens = max_new_tokens
+        self.tokenizer = AutoTokenizer.from_pretrained(model_path)
+        self.model = AutoModelForCausalLM.from_pretrained(model_path, dtype=dtype)
+        self.model.to(device)
+        # 推理模式：关掉 dropout 等只在训练时启用的行为。
+        self.model.eval()
+        # 累计有多少个工具调用块解析失败，用来统计「模型输出格式错误」的频率。
+        self.malformed_blocks = 0
+
+    def render_prompt(self, messages: list[dict], tools: list[dict]) -> str:
+        """把消息和工具说明渲染成模型输入的文本。
+
+        ``enable_thinking=False`` 会在生成提示前加一个空的 <think> 块，
+        模型看到它就不会再输出思考过程。训练和评测必须保持一致，
+        所以这个参数不要改。
+        """
+        return self.tokenizer.apply_chat_template(
+            messages,
+            tools=tools,
+            tokenize=False,
+            add_generation_prompt=True,
+            enable_thinking=False,
+        )
+
+    def generate(self, prompt: str) -> str:
+        """贪心生成一段文本。
+
+        用贪心而不是采样：同一个输入永远得到同一个输出，实验结果才可复现。
+        """
+        # 特殊 token 已经由 chat template 写进文本里了，不要让分词器再加一遍。
+        inputs = self.tokenizer(prompt, return_tensors="pt", add_special_tokens=False).to(self.device)
+        with torch.no_grad():
+            outputs = self.model.generate(
+                **inputs,
+                max_new_tokens=self.max_new_tokens,
+                do_sample=False,
+                pad_token_id=self.tokenizer.pad_token_id,
+            )
+        # 只解码新生成的部分，输入的 prompt 不需要。
+        generated = outputs[0][inputs["input_ids"].shape[1] :]
+        return self.tokenizer.decode(generated, skip_special_tokens=True)
+
+    def __call__(self, messages: list[dict], tools: list[dict]) -> ModelOutput:
+        """ModelFn 接口：输入消息和工具说明，输出 ModelOutput。"""
+        text = self.generate(self.render_prompt(messages, tools))
+        output, malformed = parse_model_output(text)
+        self.malformed_blocks += len(malformed)
+        return output

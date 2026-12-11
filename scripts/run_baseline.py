@@ -1,0 +1,142 @@
+"""跑 baseline：在评测集上评测一个模型，输出指标、失败原因分布和完整轨迹。
+
+用法：
+
+    # 本机冒烟：只跑 2 道题，确认链路通
+    python scripts/run_baseline.py --model-path <模型目录> --limit 2
+
+    # 云端正式：150 道题
+    python scripts/run_baseline.py --model-path <模型目录> --device cuda --dtype bfloat16 --out reports/baseline
+
+M3 之后的每次实验（SFT、DPO）都用这个脚本跑，只是换一个模型目录。
+"""
+
+import argparse
+import json
+import sys
+from collections import Counter
+from pathlib import Path
+
+# 直接运行脚本时，Python 只把 scripts/ 放进模块搜索路径，这里把项目根目录补上，
+# 否则 import eval、tasks、model 都会找不到。
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import torch
+
+from eval import run_tasks, summarize
+from model.qwen import QwenModel
+from tasks import generate_tasks
+
+# 指标在结果里的键名 -> 打印时的中文名，以及怎么格式化。
+METRIC_LABELS = [
+    ("task_success_rate", "任务完成率", "percent"),
+    ("tool_selection_accuracy", "工具选择准确率", "percent"),
+    ("argument_accuracy", "参数准确率", "percent"),
+    ("irrelevant_call_rate", "无关调用率", "percent"),
+    ("redundant_call_rate", "重复调用率", "percent"),
+    ("policy_violation_rate", "策略违规率", "percent"),
+    ("recovery_success_rate", "异常恢复成功率", "percent"),
+    ("finished_rate", "正常结束率", "percent"),
+    ("avg_turns", "平均轮数", "number"),
+]
+
+
+def _format(value, style: str) -> str:
+    """把指标值格式化成字符串。None 表示没有数据（比如没有异常恢复类任务）。"""
+    if value is None:
+        return "-"
+    if style == "percent":
+        return f"{value:.1%}"
+    return f"{value:.2f}"
+
+
+def print_summary(summary: dict, failure_counts: Counter) -> None:
+    """把指标表打印成易读的样子。
+
+    Args:
+        summary: summarize() 的结果。
+        failure_counts: 失败原因代码 -> 出现次数。
+    """
+    print()
+    print("=" * 56)
+    print(f"任务数 {summary['n_tasks']}    格式错误的工具调用 {summary['malformed_tool_calls']} 个")
+    print("-" * 56)
+    for key, label, style in METRIC_LABELS:
+        print(f"  {label:14} {_format(summary.get(key), style)}")
+
+    print("-" * 56)
+    print("按任务类型：")
+    for task_type, rates in summary["by_type"].items():
+        print(
+            f"  {task_type:22} 完成率 {_format(rates['task_success_rate'], 'percent')}"
+            f"  工具选择 {_format(rates['tool_selection_accuracy'], 'percent')}"
+            f"  参数 {_format(rates['argument_accuracy'], 'percent')}"
+        )
+    print("按难度：")
+    for difficulty, rates in summary["by_difficulty"].items():
+        print(f"  难度 {difficulty}  完成率 {_format(rates['task_success_rate'], 'percent')}")
+
+    if failure_counts:
+        print("-" * 56)
+        print("失败原因分布（按出现次数）：")
+        for reason, count in failure_counts.most_common():
+            print(f"  {reason:26} {count}")
+    print("=" * 56)
+
+
+def main() -> None:
+    """解析命令行参数，跑评测，打印并保存结果。"""
+    parser = argparse.ArgumentParser(description="在评测集上跑 baseline")
+    parser.add_argument("--model-path", required=True, help="模型目录")
+    parser.add_argument("--split", default="eval", choices=["train", "eval", "heldout"], help="用哪个划分评测")
+    parser.add_argument("--per-combo", type=int, default=10, help="每种（类型 × 难度）组合几道题，默认 10 即 150 道")
+    parser.add_argument("--seed", type=int, default=0, help="生成题目的随机种子")
+    parser.add_argument("--limit", type=int, default=None, help="只跑前 N 道题，冒烟测试用")
+    parser.add_argument("--device", default="cpu", help="cpu 或 cuda")
+    parser.add_argument("--dtype", default=None, help="权重精度：float32、bfloat16 或 float16；不填用默认值")
+    parser.add_argument("--max-new-tokens", type=int, default=512, help="单轮最多生成多少 token")
+    parser.add_argument("--out", default=None, help="输出目录，保存 metrics.json 和 trajectories.jsonl")
+    args = parser.parse_args()
+
+    tasks = generate_tasks(args.split, per_combo=args.per_combo, seed=args.seed)
+    if args.limit is not None:
+        tasks = tasks[: args.limit]
+    print(f"评测集：{args.split}，共 {len(tasks)} 道题")
+
+    dtype = getattr(torch, args.dtype) if args.dtype else None
+    print(f"加载模型：{args.model_path}（device={args.device}, dtype={args.dtype or '默认'}）", flush=True)
+    model = QwenModel(args.model_path, device=args.device, dtype=dtype, max_new_tokens=args.max_new_tokens)
+
+    finished = 0
+
+    def on_result(task, result) -> None:
+        """每跑完一道题打印一行进度。"""
+        nonlocal finished
+        finished += 1
+        status = "成功" if result.success else "失败"
+        print(f"[{finished}/{len(tasks)}] {status}  {task.task_id}  调用 {result.total_calls} 次，{result.turns} 轮", flush=True)
+
+    save_path = Path(args.out) / "trajectories.jsonl" if args.out else None
+    # 模型是无状态的，所有题目共用同一个实例；工厂函数每道题都返回它。
+    results = run_tasks(lambda task: model, tasks, save_path=save_path, on_result=on_result)
+
+    summary = summarize(results)
+    summary["malformed_tool_calls"] = model.malformed_blocks
+    failure_counts = Counter(reason for result in results for reason in result.failure_reasons)
+    print_summary(summary, failure_counts)
+
+    if args.out:
+        out_dir = Path(args.out)
+        payload = {
+            **summary,
+            "failure_reasons": dict(failure_counts),
+            "split": args.split,
+            "seed": args.seed,
+            "model_path": args.model_path,
+        }
+        (out_dir / "metrics.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        print(f"\n结果已保存到 {out_dir}")
+
+
+if __name__ == "__main__":
+    main()

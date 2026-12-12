@@ -31,6 +31,22 @@ MESSAGES = [
     {"role": "assistant", "content": "您的订单待发货。"},
 ]
 
+# 有两条 user 消息的对话：用户初始诉求 + 用户模拟器补上的订单号。
+# 信息缺失类任务是唯一有这种结构的类型。
+MULTI_USER_MESSAGES = [
+    {"role": "system", "content": "你是客服。"},
+    {"role": "user", "content": "我想取消一个订单。"},
+    {"role": "assistant", "content": "请问您的订单号是多少？"},
+    {"role": "user", "content": "我的订单号是 ORD-10001。"},
+    {
+        "role": "assistant",
+        "content": None,
+        "tool_calls": [{"id": "c2", "type": "function", "function": {"name": "cancel_order", "arguments": '{"order_id": "ORD-10001"}'}}],
+    },
+    {"role": "tool", "name": "cancel_order", "tool_call_id": "c2", "content": '{"status": "已取消"}'},
+    {"role": "assistant", "content": "已为您取消订单 ORD-10001。"},
+]
+
 
 def trained_text(encoded: dict) -> str:
     """把没有被掩码的 token 还原成文本。"""
@@ -85,3 +101,29 @@ def test_collate_pads_to_the_same_length():
     assert padded["input_ids"].tolist() == [[1, 2, 3], [4, 5, 0]]
     assert padded["labels"].tolist() == [[1, 2, IGNORE_INDEX], [4, IGNORE_INDEX, IGNORE_INDEX]]
     assert padded["attention_mask"].tolist() == [[1, 1, 1], [1, 1, 0]]
+
+
+def test_mask_covers_the_ask_in_multi_user_conversations():
+    """有两条 user 消息的对话，「该提问」那一轮必须参与 loss。
+
+    这是 M5 踩过的坑：模板里思考块加不加取决于整段对话里最后一条 user 消息的位置，
+    用「渲染前缀」推算偏移量会在这种对话上错位——提问那一轮被完全排除在 loss 之外，
+    模型因此永远学不会提问，信息缺失类任务从 100% 掉到 0%。
+    """
+    text = trained_text(encode_with_mask(FakeTokenizer(), MULTI_USER_MESSAGES, TOOLS))
+    assert text == "请问您的订单号是多少？<|im_end|>CALL:cancel_order<|im_end|>已为您取消订单 ORD-10001。<|im_end|>"
+
+
+def test_mask_never_includes_role_markers():
+    """任何情况下掩码都不该覆盖角色标记——模型不该学着生成「<|im_start|>user」这种东西。"""
+    for messages in (MESSAGES, MULTI_USER_MESSAGES):
+        text = trained_text(encode_with_mask(FakeTokenizer(), messages, TOOLS))
+        assert "<|im_start|>" not in text
+        assert "<|im_end|>" in text
+
+
+def test_mask_never_includes_the_think_block():
+    """思考块在推理时属于提示词的一部分，模型不生成它，不该算 loss。"""
+    for messages in (MESSAGES, MULTI_USER_MESSAGES):
+        text = trained_text(encode_with_mask(FakeTokenizer(), messages, TOOLS))
+        assert "<think>" not in text

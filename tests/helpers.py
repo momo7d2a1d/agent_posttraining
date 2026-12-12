@@ -38,27 +38,37 @@ class FakeTokenizer:
     用来在不加载真实模型的情况下测试「标签掩码」和「logp 计算」这类纯逻辑——
     它们算错不会让训练报错，只会让模型学到错误的东西，所以必须能单独验证。
 
-    渲染规则模仿真实模板的结构：每条 assistant 消息以 ``<|im_start|>assistant\\n`` 开头、
-    以 ``<|im_end|>\\n`` 结尾；生成提示只追加 ``<|im_start|>assistant\\n``。
+    渲染规则模仿 Qwen3.5 模板的结构，其中最关键的一条是：
+    **最后一条 user 消息之后的 assistant 轮次会带一个空的思考块，之前的轮次不带。**
+    早期版本的掩码 bug 正是踩在这条规则上（用渲染前缀推算偏移量会错位），
+    所以假分词器必须把它复现出来，测试才抓得到。
     """
+
+    ASSISTANT_HEADER = "<|im_start|>assistant\n"
+    THINK_BLOCK = "<think>\n\n</think>\n\n"
+    IM_END = "<|im_end|>"
 
     def apply_chat_template(self, messages, tools=None, tokenize=False, add_generation_prompt=False, enable_thinking=False):
         """把消息渲染成文本。"""
         parts = []
         if tools:
-            parts.append("<|im_start|>system\n" + json.dumps(tools, ensure_ascii=False) + "<|im_end|>\n")
-        for message in messages:
+            parts.append("<|im_start|>system\n" + json.dumps(tools, ensure_ascii=False) + self.IM_END + "\n")
+        last_query = max((index for index, message in enumerate(messages) if message["role"] == "user"), default=-1)
+        for index, message in enumerate(messages):
             role = message["role"]
             if role == "system":
-                parts.append(message["content"] + "<|im_end|>\n")
+                parts.append(message["content"] + self.IM_END + "\n")
             elif role == "user":
-                parts.append("<|im_start|>user\n" + message["content"] + "<|im_end|>\n")
+                parts.append("<|im_start|>user\n" + message["content"] + self.IM_END + "\n")
             elif role == "assistant":
-                parts.append("<|im_start|>assistant\n" + self._assistant_body(message) + "<|im_end|>\n")
+                body = self._assistant_body(message)
+                if index > last_query:
+                    body = self.THINK_BLOCK + body
+                parts.append(self.ASSISTANT_HEADER + body + self.IM_END + "\n")
             elif role == "tool":
-                parts.append("<|im_start|>user\n<tool_response>\n" + message["content"] + "\n</tool_response><|im_end|>\n")
+                parts.append("<|im_start|>user\n<tool_response>\n" + message["content"] + "\n</tool_response>" + self.IM_END + "\n")
         if add_generation_prompt:
-            parts.append("<|im_start|>assistant\n")
+            parts.append(self.ASSISTANT_HEADER + (self.THINK_BLOCK if not enable_thinking else "<think>\n"))
         return "".join(parts)
 
     @staticmethod

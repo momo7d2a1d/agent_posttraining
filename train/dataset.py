@@ -34,6 +34,13 @@ def load_tools(path: str | Path) -> list[dict]:
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
+# 完整渲染里用来定位 assistant 消息的标记。
+# 注意这些是 Qwen3.5 chat template 的输出格式，换模型要跟着换。
+ASSISTANT_HEADER = "<|im_start|>assistant\n"
+THINK_BLOCK = "<think>\n\n</think>\n\n"
+IM_END = "<|im_end|>"
+
+
 def _render(tokenizer, messages: list[dict], tools: list[dict], add_generation_prompt: bool) -> str:
     """按推理时完全相同的方式渲染对话。
 
@@ -48,15 +55,48 @@ def _render(tokenizer, messages: list[dict], tools: list[dict], add_generation_p
     )
 
 
+def _assistant_spans(full: str, count: int) -> list[tuple[int, int]]:
+    """在完整渲染的文本里，按顺序找出每条 assistant 消息的字符区间。
+
+    **为什么不能在完整文本上用「渲染前缀」推算**：模板里思考块加不加，取决于整段对话里
+    最后一条 user 消息的位置。渲染前缀时消息列表更短，最后一条 user 消息的位置就变了，
+    算出来的偏移量和完整渲染对不上。信息缺失类任务有两条 user 消息（用户诉求 + 模拟器回答），
+    正好踩中这个坑——早期版本因此把「该提问」那一轮完全排除在 loss 之外，
+    还把下一轮的 ``<|im_start|>user`` 包了进去。
+
+    Args:
+        full: 完整对话的渲染结果。
+        count: 对话里 assistant 消息的条数。
+
+    Returns:
+        每条 assistant 消息的 (起始, 结束) 字符区间，区间包含 ``<|im_end|>``。
+    """
+    spans = []
+    cursor = 0
+    for _ in range(count):
+        header = full.index(ASSISTANT_HEADER, cursor)
+        start = header + len(ASSISTANT_HEADER)
+        if full.startswith(THINK_BLOCK, start):
+            # 思考块在推理时属于提示词的一部分，模型不生成它，不该算 loss。
+            start += len(THINK_BLOCK)
+        end = full.index(IM_END, start) + len(IM_END)
+        spans.append((start, end))
+        cursor = end
+    return spans
+
+
+def _mask_spans(offsets: list[tuple[int, int]], input_ids: list[int], spans: list[tuple[int, int]]) -> list[int]:
+    """放开落在给定字符区间里的 token，其余位置标记为不参与 loss。"""
+    labels = [IGNORE_INDEX] * len(input_ids)
+    for start, end in spans:
+        for position, (begin, stop) in enumerate(offsets):
+            if begin >= start and stop <= end:
+                labels[position] = input_ids[position]
+    return labels
+
+
 def encode_with_mask(tokenizer, messages: list[dict], tools: list[dict]) -> dict:
     """渲染一条轨迹并生成标签掩码。
-
-    做法：逐条 assistant 消息渲染两次——
-
-    - ``prefix``：这一轮之前的全部消息 + 生成提示，以 ``<|im_start|>assistant\\n`` 结尾；
-    - ``upto``：渲染到这一轮为止，等于 ``prefix`` + 模型该生成的内容 + ``<|im_end|>\\n``。
-
-    两者之差就是模型该生成的部分，掩码只放开这一段。
 
     Args:
         tokenizer: 分词器，必须是 fast tokenizer（要用 offset mapping）。
@@ -71,23 +111,39 @@ def encode_with_mask(tokenizer, messages: list[dict], tools: list[dict]) -> dict
     full = _render(tokenizer, converted, tools, add_generation_prompt=False)
     encoding = tokenizer(full, add_special_tokens=False, return_offsets_mapping=True)
     input_ids = encoding["input_ids"]
-    offsets = encoding["offset_mapping"]
-    labels = [IGNORE_INDEX] * len(input_ids)
+    assistant_count = sum(1 for message in converted if message["role"] == "assistant")
+    spans = _assistant_spans(full, assistant_count)
+    return {"input_ids": input_ids, "labels": _mask_spans(encoding["offset_mapping"], input_ids, spans)}
 
-    for index, message in enumerate(converted):
-        if message["role"] != "assistant":
-            continue
-        prefix = _render(tokenizer, converted[:index], tools, add_generation_prompt=True)
-        upto = _render(tokenizer, converted[: index + 1], tools, add_generation_prompt=False)
-        if not upto.startswith(prefix):
-            raise ValueError(f"第 {index} 轮的渲染结果和前缀对不上，模板行为和预期不一致")
-        # upto 以 <|im_end|>\n 结尾：要训练到 <|im_end|> 为止，末尾的换行不算。
-        start, end = len(prefix), len(upto) - 1
-        for position, (begin, stop) in enumerate(offsets):
-            if begin >= start and stop <= end:
-                labels[position] = input_ids[position]
 
-    return {"input_ids": input_ids, "labels": labels}
+def encode_dpo_pair(tokenizer, record: dict, tools: list[dict]) -> dict:
+    """把一个偏好对编码成 chosen 和 rejected 两组 ``(input_ids, labels)``。
+
+    两组共用同一个 prompt，labels 只放开最后那条 assistant 消息（也就是 chosen 或 rejected
+    本身），prompt 里的历史轮次不算——DPO 比较的只是这个动作的 logp。
+
+    Args:
+        tokenizer: 分词器，必须是 fast tokenizer（要用 offset mapping）。
+        record: 一条偏好对，含 ``prompt``、``chosen``、``rejected``。
+        tools: 工具说明。
+
+    Returns:
+        ``{"chosen": {...}, "rejected": {...}}``，每项含 ``input_ids`` 和 ``labels``。
+    """
+    prompt_messages = to_template_messages(record["prompt"])
+    encoded = {}
+    for key in ("chosen", "rejected"):
+        messages = prompt_messages + to_template_messages(record[key])
+        full = _render(tokenizer, messages, tools, add_generation_prompt=False)
+        encoding = tokenizer(full, add_special_tokens=False, return_offsets_mapping=True)
+        input_ids = encoding["input_ids"]
+        assistant_count = sum(1 for message in messages if message["role"] == "assistant")
+        spans = _assistant_spans(full, assistant_count)
+        encoded[key] = {
+            "input_ids": input_ids,
+            "labels": _mask_spans(encoding["offset_mapping"], input_ids, spans[-1:]),
+        }
+    return encoded
 
 
 class SFTDataset(Dataset):

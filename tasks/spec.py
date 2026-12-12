@@ -90,8 +90,12 @@ class HiddenInfo(BaseModel):
     answer: str  # 揭示时用户说的话
 
 
-class TaskSpec(BaseModel):
-    """一道完整的题目。
+class TaskSpecBase(BaseModel):
+    """任务定义的场景无关部分：题面、调用标注、隐藏信息。
+
+    电商售后和酒店预订两个场景共用这一套字段——「该调哪些工具、参数是什么、
+    该不该先问」这些行为要求与具体业务无关。场景特定的部分（数据库、政策、期望终态）
+    由各自的子类补充。
 
     **难度**按可量化的东西定义，而不是凭感觉：
     难度 1 = 1~2 步、无分支；难度 2 = 2~3 步、1 个分支；难度 3 = 3~5 步、1~2 个分支。
@@ -104,8 +108,6 @@ class TaskSpec(BaseModel):
     task_type: TaskType  # 任务类型
     difficulty: int = Field(ge=1, le=3)  # 难度：1 简单、2 中等、3 困难
     user_message: str  # 用户的初始诉求
-    db: Database  # 初始数据库状态
-    policy: Policy = Field(default_factory=Policy)  # 政策；系统提示词由它生成
     faults: list[Fault] = Field(default_factory=list)  # 要注入的故障
     hidden_info: list[HiddenInfo] = Field(default_factory=list)  # 用户藏着的信息
     # 是否要求「先问再动手」：为 True 时，模型在用户揭示隐藏信息之前不允许调用任何工具
@@ -117,11 +119,22 @@ class TaskSpec(BaseModel):
     # 预期会失败的调用。只在异常恢复类任务里非空，用来把「必要的重试」和「无关调用」区分开。
     expected_failed_calls: list[CallSpec] = Field(default_factory=list)
 
+    max_turns: int = 8  # 模型最多能调用几轮
+
+
+class TaskSpec(TaskSpecBase):
+    """一道完整的电商售后题目。
+
+    设计原则：凡是写进 TaskSpec 的字段，都必须能被一段确定性的代码检查。
+    评估器只读这些字段判定对错，不做任何推测。
+    """
+
+    db: Database  # 初始数据库状态
+    policy: Policy = Field(default_factory=Policy)  # 政策；系统提示词由它生成
+
     # 期望终态：只有期望被改动的订单才写在这里，
     # 没写的订单必须保持初始状态不变。
     expected_orders: dict[str, OrderStatus] = Field(default_factory=dict)
     # 期望产生的退款记录：订单编号 -> 退款金额。
     # 没写的订单不应该出现退款记录。
     expected_refunds: dict[str, float] = Field(default_factory=dict)
-
-    max_turns: int = 8  # 模型最多能调用几轮

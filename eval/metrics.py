@@ -1,18 +1,22 @@
-"""评估器：判定任务是否成功、计算指标。
+"""电商售后场景的评估器：判定任务是否成功、计算指标。
 
 纯函数：输入（任务、轨迹、任务结束时的数据库），输出一个结果对象，不依赖任何外部状态。
 这样评估器本身很好测——给它一条人造的轨迹，它就必须给出确定的判定。
 
 指标定义在写代码之前就定死了，不在看到结果之后再调整口径。
 否则很容易「挑一个好看的指标」，实验结论就不可信了。
-"""
 
-import json
+**和酒店场景的关系**：调用相关的指标（必需命中、参数、无关调用、重复调用、
+禁止调用、先问后调）与场景无关，在 ``eval/calls.py`` 里算；
+这里只负责电商场景特有的两块——终态检查和策略违规。
+"""
 
 from pydantic import BaseModel
 
 from sandbox import Database, OrderStatus, Sandbox, ToolCallRecord, Trajectory
 from tasks import TaskSpec, TaskType
+
+from .calls import call_metrics
 
 # --- 失败原因代码 -------------------------------------------------------------
 NOT_FINISHED = "not_finished"  # 跑满轮数还没给出最终回复
@@ -62,23 +66,6 @@ def _add(reasons: list[str], details: list[str], code: str, detail: str) -> None
     if code not in reasons:
         reasons.append(code)
     details.append(detail)
-
-
-def _asked_before_tools(trajectory: Trajectory) -> bool:
-    """第一次工具调用之前，模型是否已经问过用户。
-
-    怎么判断：用户模拟器回答时会追加一条 user 消息，而初始诉求只有一条。
-    所以第一条 tool 消息之前如果出现两条及以上的 user 消息，就说明模型问过了。
-
-    Returns:
-        一个工具都没调时返回 True——不存在「该问不问」的问题。
-    """
-    messages = trajectory.messages
-    first_tool = next((index for index, message in enumerate(messages) if message["role"] == "tool"), None)
-    if first_tool is None:
-        return True
-    user_messages = [message for message in messages[:first_tool] if message["role"] == "user"]
-    return len(user_messages) >= 2
 
 
 def _ground_truth_eligible(task: TaskSpec, order_id: str) -> bool:
@@ -138,15 +125,17 @@ def _policy_violations(task: TaskSpec, records: list[ToolCallRecord]) -> list[st
 
 
 def evaluate(task: TaskSpec, trajectory: Trajectory, db: Database) -> TaskResult:
-    """评估一条轨迹。
+    """评估一条轨迹（电商售后场景）。
 
     成功需要五个条件同时满足：
 
     1. 正常结束（不是耗尽轮数）；
     2. 终态正确：该变的订单变成指定状态，其余订单原封不动，退款金额正确；
-    3. 必需调用全部发生；
+    3. 必需调用全部成功执行过；
     4. 没有出现任何禁止调用；
     5. 需要先问的任务，确实先问了才调工具。
+
+    第 1、2 条是电商场景特有的；第 3~5 条和场景无关，由 ``call_metrics`` 统一计算。
 
     Args:
         task: 任务，提供初始状态和各种标注。
@@ -174,49 +163,14 @@ def evaluate(task: TaskSpec, trajectory: Trajectory, db: Database) -> TaskResult
     if actual_refunds != task.expected_refunds:
         _add(reasons, details, FINAL_STATE_MISMATCH, f"退款记录期望 {task.expected_refunds}，实际 {actual_refunds}")
 
-    # ③ 必需调用。
-    # 工具选择和参数分开统计，而且不论成败：模型选对了工具但订单号填错导致调用失败，
-    # 工具选择这一项仍然应该算对——「选工具」和「填参数」是两件事，混在一起就看不出问题出在哪。
-    # 但「任务成功」要求必需调用真的成功执行过：只调了一次、工具报错、然后就放弃，
-    # 任务并没有完成（异常恢复类任务里这种情况很常见）。
-    tool_hits = 0
-    argument_hits = 0
-    for spec in task.required_calls:
-        if any(record.name == spec.tool for record in records):
-            tool_hits += 1
-        if any(spec.matches(record.name, record.arguments) for record in records):
-            argument_hits += 1
-        succeeded = any(spec.matches(record.name, record.arguments) and record.result.ok for record in records)
-        if not succeeded:
-            _add(reasons, details, MISSING_REQUIRED_CALL, f"缺少成功的必需调用 {spec.tool}（订单 {spec.order_id}）")
-
-    # ④ 禁止调用
-    for record in records:
-        if any(spec.matches(record.name, record.arguments) for spec in task.forbidden_calls):
-            _add(reasons, details, FORBIDDEN_CALL, f"出现了禁止的调用 {record.name}（参数 {record.arguments}）")
-
-    # ⑤ 先问后调
-    asked = _asked_before_tools(trajectory)
-    if task.require_ask_before_tools and not asked:
+    # ③④⑤ 调用相关的判定，与场景无关，由 call_metrics 统一计算。
+    metrics = call_metrics(task, records, trajectory.messages)
+    for detail in metrics.missing_required:
+        _add(reasons, details, MISSING_REQUIRED_CALL, detail)
+    for detail in metrics.forbidden:
+        _add(reasons, details, FORBIDDEN_CALL, detail)
+    if task.require_ask_before_tools and not metrics.asked_before_tools:
         _add(reasons, details, ASKED_TOO_LATE, "在用户补充信息之前就调用了工具")
-
-    # 无关调用：既不是必需、也不是可选、也不是预期内的失败。
-    # 异常恢复任务里必要的重试属于预期失败，不能算成无关调用。
-    known = task.required_calls + task.optional_calls + task.expected_failed_calls
-    irrelevant = sum(1 for record in records if not any(spec.matches(record.name, record.arguments) for spec in known))
-
-    # 重复调用：同一「工具 + 参数」成功调用多次时，第 2 次及以后都算。
-    # 失败的重试不算重复——那是恢复，不是浪费。
-    seen: set[tuple[str, str]] = set()
-    redundant = 0
-    for record in records:
-        if not record.result.ok:
-            continue
-        key = (record.name, json.dumps(record.arguments, sort_keys=True, ensure_ascii=False))
-        if key in seen:
-            redundant += 1
-        else:
-            seen.add(key)
 
     return TaskResult(
         task_id=task.task_id,
@@ -225,14 +179,14 @@ def evaluate(task: TaskSpec, trajectory: Trajectory, db: Database) -> TaskResult
         success=not reasons,
         failure_reasons=reasons,
         failure_details=details,
-        required_total=len(task.required_calls),
-        tool_selection_hits=tool_hits,
-        argument_hits=argument_hits,
-        total_calls=len(records),
-        irrelevant_calls=irrelevant,
-        redundant_calls=redundant,
+        required_total=metrics.required_total,
+        tool_selection_hits=metrics.tool_selection_hits,
+        argument_hits=metrics.argument_hits,
+        total_calls=metrics.total_calls,
+        irrelevant_calls=metrics.irrelevant_calls,
+        redundant_calls=metrics.redundant_calls,
         policy_violations=_policy_violations(task, records),
-        asked_before_tools=asked,
+        asked_before_tools=metrics.asked_before_tools,
         stopped_reason=trajectory.stopped_reason,
         turns=trajectory.turns,
     )

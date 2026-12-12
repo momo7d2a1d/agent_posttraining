@@ -9,6 +9,9 @@
     python train/sft.py --model-path /root/autodl-tmp/Qwen3.5-2B --output checkpoints/sft
 
 训练只对模型自己生成的 token 算 loss，详见 ``train/dataset.py``。
+
+每个 epoch 结束会在输出目录下存一份 adapter（``epoch1``、``epoch2``、``epoch3``），
+评测时用 ``--adapter checkpoints/sft/epoch3`` 指定哪一轮。
 """
 
 import argparse
@@ -181,12 +184,14 @@ def main() -> None:
                 if args.max_steps is not None and global_step >= args.max_steps:
                     break
         print(f"epoch {epoch + 1} 平均 loss {epoch_loss / len(loader):.4f}", flush=True)
+        # 每个 epoch 存一份 adapter：训练轮数对行为的影响可能很大
+        # （M5 观察到信息缺失类任务在后期被训坏），需要能回头评测早期 checkpoint。
+        epoch_dir = Path(args.output) / f"epoch{epoch + 1}"
+        epoch_dir.mkdir(parents=True, exist_ok=True)
+        model.save_pretrained(epoch_dir)
+        print(f"adapter 已保存到 {epoch_dir}", flush=True)
         if args.max_steps is not None and global_step >= args.max_steps:
             break
-
-    Path(args.output).mkdir(parents=True, exist_ok=True)
-    model.save_pretrained(args.output)
-    print(f"adapter 已保存到 {args.output}", flush=True)
 
 
 if __name__ == "__main__":

@@ -133,6 +133,7 @@ def test_eval_unseen_phrases_never_appear_in_training():
     这条是「未见表述」实验成立的前提：如果两边话术重叠，测出来的就不是泛化。
     """
     def template(message: str) -> str:
+        """把消息里的订单号换成占位符，这样比较的是话术而不是具体编号。"""
         return re.sub(r"ORD-\d+", "ORD-X", message)
 
     trained = {template(task.user_message) for task in generate_tasks("train", per_combo=3)}

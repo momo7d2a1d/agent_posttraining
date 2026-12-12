@@ -14,7 +14,7 @@ import random
 from sandbox import Database, ModelOutput, Sandbox, ToolCall, ToolCallRecord, Trajectory, run_episode
 
 from .policy import build_system_prompt
-from .spec import CallSpec, TaskSpec
+from .spec import CallSpec, TaskSpec, TaskSpecBase
 from .user_sim import make_user_simulator
 
 # 槽位名 -> 标准答案该问的问题。
@@ -25,11 +25,13 @@ SLOT_QUESTIONS = {
 }
 
 
-def build_call_sequence(task: TaskSpec) -> list[CallSpec]:
+def build_call_sequence(task: TaskSpecBase) -> list[CallSpec]:
     """把任务标注翻译成标准答案的调用顺序。
 
     规则：按 required_calls 的顺序走；每个必需调用之前，如果任务标注了对应的
     「预期失败调用」，先让它失败一次——这样才能还原出「失败 → 重试 → 成功」的轨迹。
+
+    参数类型是 ``TaskSpecBase``：这段逻辑只看调用标注，和场景无关，酒店任务也用它。
     """
     remaining_failed = list(task.expected_failed_calls)
     sequence: list[CallSpec] = []

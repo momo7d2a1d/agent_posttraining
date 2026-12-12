@@ -214,6 +214,15 @@ def build_db(current_date: date, orders: list[Order], shippings: list[Shipping] 
     )
 
 
-def make_task_id(task_type, difficulty: int, split: str, index: int) -> str:
-    """任务编号：类型_难度_划分_序号，例如 simple_call_d1_train_0000。"""
-    return f"{task_type.value}_d{difficulty}_{split}_{index:04d}"
+def make_task_id(task_type, difficulty: int, split: str, index: int, prefix: str = "") -> str:
+    """任务编号：类型_难度_划分_序号，例如 simple_call_d1_train_0000。
+
+    Args:
+        task_type: 任务类型。
+        difficulty: 难度。
+        split: 数据划分。
+        index: 该（类型 × 难度）组合内的序号。
+        prefix: 场景前缀。酒店场景传 ``hotel_``，两个场景的编号就不会撞在一起——
+            否则两个场景的第 0 道题会同名，合并结果时互相覆盖。
+    """
+    return f"{prefix}{task_type.value}_d{difficulty}_{split}_{index:04d}"

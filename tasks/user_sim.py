@@ -9,7 +9,7 @@
 
 from sandbox import UserSimulator
 
-from .spec import HiddenInfo, TaskSpec
+from .spec import HiddenInfo, TaskSpecBase
 
 # 判断「模型是不是在提问」的标志词。命中任意一个就算在提问。
 # 问号是最可靠的信号；疑问词是为了兜住「请问您的订单号是多少」这种没打问号的句子。
@@ -21,11 +21,14 @@ def is_asking(message: str) -> bool:
     return any(marker in message for marker in QUESTION_MARKERS)
 
 
-def make_user_simulator(task: TaskSpec) -> UserSimulator:
+def make_user_simulator(task: TaskSpecBase) -> UserSimulator:
     """为一个任务创建用户模拟器。
 
     模拟器是有状态的：每个任务一份，记录哪些槽位还没揭示。
     同一个任务跑多次必须重新调用这个函数，否则上一轮的揭示会漏到下一轮。
+
+    参数类型是 ``TaskSpecBase`` 而不是电商的 ``TaskSpec``：模拟器只用 hidden_info，
+    这部分两个场景共用，所以酒店任务也能直接用。
 
     Args:
         task: 任务；它的 hidden_info 决定用户知道哪些信息。

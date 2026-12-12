@@ -5,7 +5,6 @@
 这正是当初把循环设计成「不知道模型是谁、也不知道场景是什么」的回报。
 """
 
-import json
 from collections import Counter
 
 from pydantic import ValidationError

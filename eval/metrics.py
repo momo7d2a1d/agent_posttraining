@@ -61,7 +61,7 @@ class TaskResult(BaseModel):
     turns: int  # 模型被调用了几轮
 
 
-def _add(reasons: list[str], details: list[str], code: str, detail: str) -> None:
+def add_failure(reasons: list[str], details: list[str], code: str, detail: str) -> None:
     """记录一条失败：代码去重（方便按原因统计），细节全部保留（方便排查）。"""
     if code not in reasons:
         reasons.append(code)
@@ -151,26 +151,26 @@ def evaluate(task: TaskSpec, trajectory: Trajectory, db: Database) -> TaskResult
 
     # ① 正常结束
     if trajectory.stopped_reason != "final_reply":
-        _add(reasons, details, NOT_FINISHED, f"跑满 {trajectory.turns} 轮仍未给出最终回复")
+        add_failure(reasons, details, NOT_FINISHED, f"跑满 {trajectory.turns} 轮仍未给出最终回复")
 
     # ② 终态：写进 expected_orders 的订单必须变成指定状态，其余订单必须保持初始状态。
     for order_id, order in task.db.orders.items():
         expected = task.expected_orders.get(order_id, order.status)
         actual = db.orders[order_id].status
         if actual is not expected:
-            _add(reasons, details, FINAL_STATE_MISMATCH, f"订单 {order_id} 期望「{expected.value}」，实际「{actual.value}」")
+            add_failure(reasons, details, FINAL_STATE_MISMATCH, f"订单 {order_id} 期望「{expected.value}」，实际「{actual.value}」")
     actual_refunds = {order_id: refund.amount for order_id, refund in db.refunds.items()}
     if actual_refunds != task.expected_refunds:
-        _add(reasons, details, FINAL_STATE_MISMATCH, f"退款记录期望 {task.expected_refunds}，实际 {actual_refunds}")
+        add_failure(reasons, details, FINAL_STATE_MISMATCH, f"退款记录期望 {task.expected_refunds}，实际 {actual_refunds}")
 
     # ③④⑤ 调用相关的判定，与场景无关，由 call_metrics 统一计算。
     metrics = call_metrics(task, records, trajectory.messages)
     for detail in metrics.missing_required:
-        _add(reasons, details, MISSING_REQUIRED_CALL, detail)
+        add_failure(reasons, details, MISSING_REQUIRED_CALL, detail)
     for detail in metrics.forbidden:
-        _add(reasons, details, FORBIDDEN_CALL, detail)
+        add_failure(reasons, details, FORBIDDEN_CALL, detail)
     if task.require_ask_before_tools and not metrics.asked_before_tools:
-        _add(reasons, details, ASKED_TOO_LATE, "在用户补充信息之前就调用了工具")
+        add_failure(reasons, details, ASKED_TOO_LATE, "在用户补充信息之前就调用了工具")
 
     return TaskResult(
         task_id=task.task_id,

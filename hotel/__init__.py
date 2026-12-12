@@ -7,8 +7,11 @@
 这里的 ``state``、``tools``、``sandbox``、``prompt``、``spec`` 对应电商侧的
 ``sandbox/state.py``、``sandbox/tools.py``、``sandbox/env.py``、``tasks/policy.py``、
 ``tasks/spec.py``，接口刻意保持一致，所以执行循环和调用指标都能直接复用。
+``generators`` 和 ``oracle`` 对应 ``tasks/generators/`` 和 ``tasks/oracle.py``。
 """
 
+from .generators import generate_hotel_tasks
+from .oracle import build_hotel_oracle_trajectory
 from .prompt import build_hotel_prompt
 from .sandbox import HotelSandbox
 from .spec import HotelCallSpec, HotelTaskSpec
@@ -27,5 +30,7 @@ __all__ = [
     "HotelToolSpec",
     "Refund",
     "RoomType",
+    "build_hotel_oracle_trajectory",
     "build_hotel_prompt",
+    "generate_hotel_tasks",
 ]

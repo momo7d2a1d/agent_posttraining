@@ -8,6 +8,9 @@
     # 云端正式：150 道题
     python scripts/run_baseline.py --model-path <模型目录> --device cuda --dtype bfloat16 --out reports/baseline
 
+    # 跨场景迁移：同一个模型直接评测酒店场景
+    python scripts/run_baseline.py --model-path <模型目录> --adapter <LoRA> --scenario hotel --out reports/hotel_transfer
+
 M3 之后的每次实验（SFT、DPO）都用这个脚本跑，只是换一个模型目录。
 """
 
@@ -24,6 +27,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import torch
 
 from eval import run_tasks, summarize
+from hotel import generate_hotel_tasks
 from model.qwen import QwenModel
 from tasks import generate_tasks
 from tasks.generators.common import SPLITS
@@ -130,6 +134,7 @@ def main() -> None:
     parser.add_argument("--model-path", required=True, help="模型目录")
     parser.add_argument("--adapter", default=None, help="LoRA adapter 目录，评测 SFT/DPO 模型时用")
     parser.add_argument("--sft-adapter", default=None, help="评测 DPO 模型时，先合并进基础模型的 SFT adapter")
+    parser.add_argument("--scenario", default="ecommerce", choices=("ecommerce", "hotel"), help="评测哪个场景；hotel 用于跨场景迁移实验")
     parser.add_argument("--split", default="eval", choices=SPLITS, help="用哪个划分评测")
     parser.add_argument("--per-combo", type=int, default=10, help="每种（类型 × 难度）组合几道题，默认 10 即 150 道")
     parser.add_argument("--seed", type=int, default=0, help="生成题目的随机种子")
@@ -140,8 +145,9 @@ def main() -> None:
     parser.add_argument("--out", default=None, help="输出目录，保存 metrics.json 和 trajectories.jsonl")
     args = parser.parse_args()
 
-    tasks = take_sample(generate_tasks(args.split, per_combo=args.per_combo, seed=args.seed), args.limit)
-    print(f"评测集：{args.split}，共 {len(tasks)} 道题")
+    generate = generate_hotel_tasks if args.scenario == "hotel" else generate_tasks
+    tasks = take_sample(generate(args.split, per_combo=args.per_combo, seed=args.seed), args.limit)
+    print(f"场景：{args.scenario}    评测集：{args.split}，共 {len(tasks)} 道题")
 
     dtype = getattr(torch, args.dtype) if args.dtype else None
     print(f"加载模型：{args.model_path}（device={args.device}, dtype={args.dtype or '默认'}）", flush=True)
@@ -177,6 +183,7 @@ def main() -> None:
         payload = {
             **summary,
             "failure_reasons": dict(failure_counts),
+            "scenario": args.scenario,
             "split": args.split,
             "seed": args.seed,
             "model_path": args.model_path,

@@ -27,6 +27,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import torch
 import torch.nn.functional as F
 from peft import LoraConfig, PeftModel, get_peft_model
+from torch.utils.checkpoint import checkpoint
 from torch.utils.data import DataLoader
 from transformers import AutoModelForImageTextToText, AutoTokenizer, get_cosine_schedule_with_warmup
 
@@ -34,14 +35,33 @@ from train.dataset import IGNORE_INDEX, DPODataset, collate, load_tools
 from train.sft import enable_training_mode, find_lora_targets
 
 
-def sequence_logps(logits: torch.Tensor, labels: torch.Tensor) -> torch.Tensor:
+def _chunk_logps(chunk_logits: torch.Tensor, chunk_labels: torch.Tensor) -> torch.Tensor:
+    """一块的逐位置 logp。
+
+    Args:
+        chunk_logits: 一块的 logits，形状 [batch, 块长, 词表大小]。
+        chunk_labels: 一块的目标 token，形状 [batch, 块长]。
+
+    Returns:
+        每个位置的 logp，形状 [batch, 块长]。
+    """
+    log_probs = torch.log_softmax(chunk_logits.float(), dim=-1)
+    return log_probs.gather(-1, chunk_labels.unsqueeze(-1)).squeeze(-1)
+
+
+def sequence_logps(logits: torch.Tensor, labels: torch.Tensor, chunk_size: int = 256) -> torch.Tensor:
     """对 labels 里非忽略的位置累加 log 概率。
 
     因果语言模型里，位置 t 的 logits 预测的是 t+1 的 token，所以要先错开一位。
 
+    **为什么分块**：词表有 24 万，完整序列的 log_softmax（fp32）和它的梯度要占好几 GB，
+    而 DPO 要同时保留 chosen 和 rejected 两张计算图，不分块会显存溢出。
+    分块再套上 checkpoint，这些中间张量不保存、反向时重算，代价是慢三成左右。
+
     Args:
         logits: 模型输出的 logits，形状 [batch, 序列长度, 词表大小]。
         labels: 标签，形状 [batch, 序列长度]，忽略的位置是 ``IGNORE_INDEX``。
+        chunk_size: 每块处理多少个位置。
 
     Returns:
         每条样本的 logp 之和，形状 [batch]。
@@ -51,9 +71,18 @@ def sequence_logps(logits: torch.Tensor, labels: torch.Tensor) -> torch.Tensor:
     mask = labels != IGNORE_INDEX
     # gather 不能拿 -100 当索引，先把忽略位置换成 0，取完再乘掩码清零。
     safe_labels = labels.masked_fill(~mask, 0)
-    log_probs = torch.log_softmax(logits.float(), dim=-1)
-    token_logps = log_probs.gather(-1, safe_labels.unsqueeze(-1)).squeeze(-1)
-    return (token_logps * mask).sum(dim=-1)
+
+    total = torch.zeros(logits.shape[0], device=logits.device, dtype=torch.float32)
+    for start in range(0, logits.shape[1], chunk_size):
+        stop = start + chunk_size
+        token_logps = checkpoint(
+            _chunk_logps,
+            logits[:, start:stop, :],
+            safe_labels[:, start:stop],
+            use_reentrant=False,
+        )
+        total = total + (token_logps * mask[:, start:stop]).sum(dim=-1)
+    return total
 
 
 def dpo_loss(
@@ -174,6 +203,7 @@ def main() -> None:
     started = time.time()
     for epoch in range(args.epochs):
         epoch_loss = 0.0
+        batches = 0
         for index, (chosen, rejected) in enumerate(loader):
             chosen = {key: value.to("cuda") for key, value in chosen.items()}
             rejected = {key: value.to("cuda") for key, value in rejected.items()}
@@ -201,6 +231,7 @@ def main() -> None:
             loss = dpo_loss(policy_chosen, policy_rejected, ref_chosen, ref_rejected, args.beta)
             (loss / args.grad_accum).backward()
             epoch_loss += loss.item()
+            batches += 1
 
             if (index + 1) % args.grad_accum == 0:
                 optimizer.step()
@@ -212,7 +243,8 @@ def main() -> None:
                     print(f"epoch {epoch + 1}  step {global_step}/{total_steps}  loss {loss.item():.4f}  {elapsed:.0f} 秒", flush=True)
                 if args.max_steps is not None and global_step >= args.max_steps:
                     break
-        print(f"epoch {epoch + 1} 平均 loss {epoch_loss / len(loader):.4f}", flush=True)
+        # 除以实际跑过的批次数，而不是 len(loader)：--max-steps 提前停下时两者不相等。
+        print(f"epoch {epoch + 1} 平均 loss {epoch_loss / batches:.4f}", flush=True)
         epoch_dir = Path(args.output) / f"epoch{epoch + 1}"
         epoch_dir.mkdir(parents=True, exist_ok=True)
         model.save_pretrained(epoch_dir)

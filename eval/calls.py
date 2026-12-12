@@ -70,7 +70,7 @@ def call_metrics(task: TaskSpecBase, records: list[ToolCallRecord], messages: li
             argument_hits += 1
         succeeded = any(spec.matches(record.name, record.arguments) and record.result.ok for record in records)
         if not succeeded:
-            target = f"（{spec.order_id}）" if spec.order_id else ""
+            target = f"（{spec.target}）" if spec.target else ""
             missing_required.append(f"缺少成功的必需调用 {spec.tool}{target}")
 
     # 禁止调用

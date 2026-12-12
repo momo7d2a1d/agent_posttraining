@@ -45,6 +45,14 @@ class CallSpec(BaseModel):
     order_id: str | None = None  # 目标订单；None 表示不限制订单号
     amount: float | None = None  # 退款金额；None 表示不限制金额
 
+    @property
+    def target(self) -> str | None:
+        """这次调用指向的实体编号，只用来生成给人看的描述。
+
+        酒店场景的调用规格会覆盖这个属性（它指向的是预订号而不是订单号）。
+        """
+        return self.order_id
+
     def to_arguments(self) -> dict:
         """把规格还原成工具参数，生成标准轨迹时使用。
 

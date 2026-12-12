@@ -120,6 +120,76 @@ class SFTDataset(Dataset):
         return {"input_ids": torch.tensor(input_ids), "labels": torch.tensor(labels)}
 
 
+def encode_dpo_pair(tokenizer, record: dict, tools: list[dict]) -> dict:
+    """把一个偏好对编码成 chosen 和 rejected 两组 ``(input_ids, labels)``。
+
+    两组共用同一个 prompt，labels 只放开模型该生成的那部分（动作 + 结束符），
+    和 SFT 的掩码逻辑一致——DPO 比较的只是动作的 logp。
+
+    Args:
+        tokenizer: 分词器，必须是 fast tokenizer（要用 offset mapping）。
+        record: 一条偏好对，含 ``prompt``、``chosen``、``rejected``。
+        tools: 工具说明。
+
+    Returns:
+        ``{"chosen": {...}, "rejected": {...}}``，每项含 ``input_ids`` 和 ``labels``。
+    """
+    prompt_messages = to_template_messages(record["prompt"])
+    prefix = _render(tokenizer, prompt_messages, tools, add_generation_prompt=True)
+
+    encoded = {}
+    for key in ("chosen", "rejected"):
+        messages = prompt_messages + to_template_messages(record[key])
+        full = _render(tokenizer, messages, tools, add_generation_prompt=False)
+        if not full.startswith(prefix):
+            raise ValueError(f"{key} 的渲染结果和 prompt 对不上，模板行为和预期不一致")
+        encoding = tokenizer(full, add_special_tokens=False, return_offsets_mapping=True)
+        input_ids = encoding["input_ids"]
+        offsets = encoding["offset_mapping"]
+        labels = [IGNORE_INDEX] * len(input_ids)
+        # full 以 <|im_end|>\n 结尾：要算到 <|im_end|> 为止，末尾的换行不算。
+        start, end = len(prefix), len(full) - 1
+        for position, (begin, stop) in enumerate(offsets):
+            if begin >= start and stop <= end:
+                labels[position] = input_ids[position]
+        encoded[key] = {"input_ids": input_ids, "labels": labels}
+    return encoded
+
+
+class DPODataset(Dataset):
+    """DPO 数据集：每条样本是一个偏好对。
+
+    Args:
+        path: jsonl 文件路径，每行一条含 ``prompt``、``chosen``、``rejected`` 的记录。
+        tokenizer: 分词器。
+        tools: 工具说明。
+        max_length: 超过这个长度的序列会被截断。
+    """
+
+    def __init__(self, path: str | Path, tokenizer, tools: list[dict], max_length: int = 2048) -> None:
+        """读取 jsonl 并记下分词器、工具说明和最大长度。"""
+        lines = Path(path).read_text(encoding="utf-8").splitlines()
+        self.records = [json.loads(line) for line in lines if line.strip()]
+        self.tokenizer = tokenizer
+        self.tools = tools
+        self.max_length = max_length
+
+    def __len__(self) -> int:
+        """偏好对的个数。"""
+        return len(self.records)
+
+    def __getitem__(self, index: int) -> dict:
+        """返回一条偏好对的 chosen 和 rejected，各含 ``input_ids`` 和 ``labels``。"""
+        encoded = encode_dpo_pair(self.tokenizer, self.records[index], self.tools)
+        return {
+            key: {
+                "input_ids": torch.tensor(value["input_ids"][: self.max_length]),
+                "labels": torch.tensor(value["labels"][: self.max_length]),
+            }
+            for key, value in encoded.items()
+        }
+
+
 def collate(batch: list[dict], pad_token_id: int) -> dict:
     """把一批样本补齐到同样长度。
 

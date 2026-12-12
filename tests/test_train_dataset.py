@@ -1,13 +1,14 @@
 """SFT 数据加载测试：重点验证标签掩码。
 
 掩码算错不会让训练报错，只会让模型学到错误的东西（比如学着预测工具返回结果），
-所以必须能脱离真实模型单独验证。这里用一个极简的假分词器：
+所以必须能脱离真实模型单独验证。这里用 helpers 里的假分词器：
 一个字符一个 token，对话渲染成固定格式，结构模仿真实的 chat template。
 """
 
 import json
 
 import torch
+from helpers import FakeTokenizer
 
 from train.dataset import IGNORE_INDEX, SFTDataset, collate, encode_with_mask
 
@@ -29,48 +30,6 @@ MESSAGES = [
     {"role": "tool", "name": "get_order", "tool_call_id": "c1", "content": '{"status": "待发货"}'},
     {"role": "assistant", "content": "您的订单待发货。"},
 ]
-
-
-class FakeTokenizer:
-    """极简分词器：一个字符一个 token，对话渲染成固定格式。
-
-    渲染规则模仿真实模板的结构：每条 assistant 消息以 ``<|im_start|>assistant\\n`` 开头、
-    以 ``<|im_end|>\\n`` 结尾；生成提示只追加 ``<|im_start|>assistant\\n``。
-    """
-
-    def apply_chat_template(self, messages, tools=None, tokenize=False, add_generation_prompt=False, enable_thinking=False):
-        """把消息渲染成文本。"""
-        parts = []
-        if tools:
-            parts.append("<|im_start|>system\n" + json.dumps(tools, ensure_ascii=False) + "<|im_end|>\n")
-        for message in messages:
-            role = message["role"]
-            if role == "system":
-                parts.append(message["content"] + "<|im_end|>\n")
-            elif role == "user":
-                parts.append("<|im_start|>user\n" + message["content"] + "<|im_end|>\n")
-            elif role == "assistant":
-                parts.append("<|im_start|>assistant\n" + self._assistant_body(message) + "<|im_end|>\n")
-            elif role == "tool":
-                parts.append("<|im_start|>user\n<tool_response>\n" + message["content"] + "\n</tool_response><|im_end|>\n")
-        if add_generation_prompt:
-            parts.append("<|im_start|>assistant\n")
-        return "".join(parts)
-
-    @staticmethod
-    def _assistant_body(message: dict) -> str:
-        """assistant 消息的正文：有工具调用就渲染工具名，否则渲染文字。"""
-        calls = message.get("tool_calls")
-        if calls:
-            return "CALL:" + calls[0]["function"]["name"]
-        return message.get("content") or ""
-
-    def __call__(self, text, add_special_tokens=False, return_offsets_mapping=False):
-        """一个字符一个 token，偏移量就是字符位置。"""
-        result = {"input_ids": [ord(char) for char in text]}
-        if return_offsets_mapping:
-            result["offset_mapping"] = [(index, index + 1) for index in range(len(text))]
-        return result
 
 
 def trained_text(encoded: dict) -> str:

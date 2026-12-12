@@ -22,7 +22,8 @@ from pathlib import Path
 
 from eval import TaskResult, evaluate
 from sandbox import ModelOutput, Sandbox, ToolCall, Trajectory, run_episode
-from tasks import TaskSpec, build_system_prompt, generate_tasks, make_user_simulator
+from tasks import TaskSpec, TaskType, build_system_prompt, generate_tasks, make_user_simulator
+from tasks.generators.common import SPLITS
 from tasks.oracle import build_oracle_outputs, build_oracle_trajectory
 
 from .negatives import HARD_NEGATIVES, extract_turns, random_negative
@@ -152,14 +153,24 @@ def build_dpo(tasks: list[TaskSpec], kind: str = "hard", seed: int = 0) -> list[
 def main() -> None:
     """命令行入口：生成三份数据并写出 jsonl。"""
     parser = argparse.ArgumentParser(description="构建 SFT 和 DPO 训练数据")
-    parser.add_argument("--split", default="train", choices=["train", "eval", "heldout"], help="用哪个划分的任务")
+    parser.add_argument("--split", default="train", choices=SPLITS, help="用哪个划分的任务")
     parser.add_argument("--per-combo", type=int, default=30, help="每种（类型 × 难度）组合几道题，默认 30 即 450 道")
     parser.add_argument("--seed", type=int, default=0, help="随机种子")
     parser.add_argument("--out", default="data", help="输出目录")
+    parser.add_argument(
+        "--exclude-type",
+        default=None,
+        choices=[task_type.value for task_type in TaskType],
+        help="排除某一类任务，「留出一类任务」泛化实验用",
+    )
     args = parser.parse_args()
 
     tasks = generate_tasks(args.split, per_combo=args.per_combo, seed=args.seed)
-    print(f"任务数：{len(tasks)}（{args.split} 划分）")
+    if args.exclude_type is not None:
+        tasks = [task for task in tasks if task.task_type.value != args.exclude_type]
+    # 排除某类时文件名带上后缀，免得覆盖完整数据集。
+    name_suffix = args.split if args.exclude_type is None else f"{args.split}_no_{args.exclude_type}"
+    print(f"任务数：{len(tasks)}（{args.split} 划分" + (f"，排除 {args.exclude_type}" if args.exclude_type else "") + "）")
 
     datasets = {
         "sft": build_sft(tasks),
@@ -170,7 +181,7 @@ def main() -> None:
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
     for name, records in datasets.items():
-        path = out_dir / f"{name}_{args.split}.jsonl"
+        path = out_dir / f"{name}_{name_suffix}.jsonl"
         with path.open("w", encoding="utf-8") as handle:
             for record in records:
                 handle.write(json.dumps(record, ensure_ascii=False) + "\n")

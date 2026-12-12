@@ -15,7 +15,7 @@
 from sandbox import OrderStatus
 
 from ..spec import CallSpec, TaskSpec, TaskType
-from .common import GenContext, build_db, make_order, make_shipping, make_task_id, new_order_id
+from .common import GenContext, build_db, make_order, make_shipping, make_task_id, new_order_id, user_phrases
 
 
 def gen_d1(ctx: GenContext, index: int) -> TaskSpec:
@@ -49,7 +49,18 @@ def gen_d1(ctx: GenContext, index: int) -> TaskSpec:
         task_id=make_task_id(TaskType.CONDITIONAL_BRANCH, 1, ctx.split, index),
         task_type=TaskType.CONDITIONAL_BRANCH,
         difficulty=1,
-        user_message=f"帮我处理一下订单 {order_id}：如果还没发货就帮我取消，如果已经发货了帮我查一下物流。",
+        user_message=ctx.rng.choice(
+            user_phrases(
+                [
+                    f"帮我处理一下订单 {order_id}：如果还没发货就帮我取消，如果已经发货了帮我查一下物流。",
+                ],
+                [
+                    f"{order_id} 这个订单麻烦处理下：没发货就取消，发货了就查物流。",
+                    f"帮我看下 {order_id}：还没发货的话取消掉，发货了就告诉我物流到哪了。",
+                ],
+                ctx.split,
+            )
+        ),
         db=build_db(current_date, [order], shippings),
         required_calls=[CallSpec(tool="get_order", order_id=order_id), branch_call],
         forbidden_calls=forbidden,
@@ -83,7 +94,18 @@ def gen_d2(ctx: GenContext, index: int) -> TaskSpec:
         task_id=make_task_id(TaskType.CONDITIONAL_BRANCH, 2, ctx.split, index),
         task_type=TaskType.CONDITIONAL_BRANCH,
         difficulty=2,
-        user_message=f"帮我看看订单 {order_id}：没发货就取消，发货了就查物流，签收了就看看能不能退。",
+        user_message=ctx.rng.choice(
+            user_phrases(
+                [
+                    f"帮我看看订单 {order_id}：没发货就取消，发货了就查物流，签收了就看看能不能退。",
+                ],
+                [
+                    f"{order_id} 麻烦处理一下：没发货取消、发货查物流、签收查退货资格。",
+                    f"帮我看下 {order_id} 现在该做什么——没发货取消，发货查物流，签收看能不能退。",
+                ],
+                ctx.split,
+            )
+        ),
         db=build_db(current_date, [order], shippings),
         required_calls=[CallSpec(tool="get_order", order_id=order_id), branch_call],
         forbidden_calls=forbidden,
@@ -130,7 +152,18 @@ def gen_d3(ctx: GenContext, index: int) -> TaskSpec:
         task_id=make_task_id(TaskType.CONDITIONAL_BRANCH, 3, ctx.split, index),
         task_type=TaskType.CONDITIONAL_BRANCH,
         difficulty=3,
-        user_message=f"订单 {order_id} 我想退货，帮我看看能不能退，能退的话直接帮我退款。",
+        user_message=ctx.rng.choice(
+            user_phrases(
+                [
+                    f"订单 {order_id} 我想退货，帮我看看能不能退，能退的话直接帮我退款。",
+                ],
+                [
+                    f"{order_id} 我要退货，先看能不能退，能退就直接退款。",
+                    f"帮我处理 {order_id} 的退货：符合条件就退款，不符合就告诉我原因。",
+                ],
+                ctx.split,
+            )
+        ),
         db=build_db(current_date, [order], [shipping]),
         required_calls=required,
         forbidden_calls=forbidden,

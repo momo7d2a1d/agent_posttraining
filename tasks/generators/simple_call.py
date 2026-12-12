@@ -12,7 +12,7 @@
 from sandbox import OrderStatus
 
 from ..spec import CallSpec, TaskSpec, TaskType
-from .common import GenContext, build_db, make_order, make_shipping, make_task_id, new_order_id
+from .common import GenContext, build_db, make_order, make_shipping, make_task_id, new_order_id, user_phrases
 
 # 难度 1 的订单可以是任意状态，模型只需要如实查出来。
 ANY_STATUS = [
@@ -35,11 +35,19 @@ def gen_d1(ctx: GenContext, index: int) -> TaskSpec:
         task_type=TaskType.SIMPLE_CALL,
         difficulty=1,
         user_message=ctx.rng.choice(
-            [
-                f"帮我查一下订单 {order.order_id} 现在是什么状态？",
-                f"订单 {order.order_id} 走到哪一步了？",
-                f"我想知道 {order.order_id} 的订单情况。",
-            ]
+            user_phrases(
+                [
+                    f"帮我查一下订单 {order.order_id} 现在是什么状态？",
+                    f"订单 {order.order_id} 走到哪一步了？",
+                    f"我想知道 {order.order_id} 的订单情况。",
+                ],
+                [
+                    f"帮我看一下 {order.order_id} 这个订单。",
+                    f"{order.order_id} 现在什么情况？",
+                    f"麻烦查一下 {order.order_id} 的状态。",
+                ],
+                ctx.split,
+            )
         ),
         db=build_db(current_date, [order], shippings),
         required_calls=[CallSpec(tool="get_order", order_id=order.order_id)],
@@ -59,10 +67,18 @@ def gen_d2(ctx: GenContext, index: int) -> TaskSpec:
         task_type=TaskType.SIMPLE_CALL,
         difficulty=2,
         user_message=ctx.rng.choice(
-            [
-                f"{order.order_id} 的物流到哪了？",
-                f"帮我看看 {order.order_id} 的快递到哪了。",
-            ]
+            user_phrases(
+                [
+                    f"{order.order_id} 的物流到哪了？",
+                    f"帮我看看 {order.order_id} 的快递到哪了。",
+                ],
+                [
+                    f"{order.order_id} 快递走到哪了？",
+                    f"帮我查一下 {order.order_id} 的配送进度。",
+                    f"我想知道 {order.order_id} 的包裹到哪了。",
+                ],
+                ctx.split,
+            )
         ),
         db=build_db(current_date, [order], [shipping]),
         required_calls=[CallSpec(tool="get_shipping", order_id=order.order_id)],
@@ -83,10 +99,17 @@ def gen_d3(ctx: GenContext, index: int) -> TaskSpec:
         task_type=TaskType.SIMPLE_CALL,
         difficulty=3,
         user_message=ctx.rng.choice(
-            [
-                f"帮我查一下 {order.order_id} 买的是什么，现在到哪了？",
-                f"{order.order_id} 买的什么商品？物流走到哪了？",
-            ]
+            user_phrases(
+                [
+                    f"帮我查一下 {order.order_id} 买的是什么，现在到哪了？",
+                    f"{order.order_id} 买的什么商品？物流走到哪了？",
+                ],
+                [
+                    f"{order.order_id} 这个订单买了什么，快递到哪了？",
+                    f"帮我看看 {order.order_id} 买的东西和物流情况。",
+                ],
+                ctx.split,
+            )
         ),
         db=build_db(current_date, [order], [shipping]),
         required_calls=[

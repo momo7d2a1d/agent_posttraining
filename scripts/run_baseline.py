@@ -26,6 +26,7 @@ import torch
 from eval import run_tasks, summarize
 from model.qwen import QwenModel
 from tasks import generate_tasks
+from tasks.generators.common import SPLITS
 
 # 指标在结果里的键名 -> 打印时的中文名，以及怎么格式化。
 METRIC_LABELS = [
@@ -129,7 +130,7 @@ def main() -> None:
     parser.add_argument("--model-path", required=True, help="模型目录")
     parser.add_argument("--adapter", default=None, help="LoRA adapter 目录，评测 SFT/DPO 模型时用")
     parser.add_argument("--sft-adapter", default=None, help="评测 DPO 模型时，先合并进基础模型的 SFT adapter")
-    parser.add_argument("--split", default="eval", choices=["train", "eval", "heldout"], help="用哪个划分评测")
+    parser.add_argument("--split", default="eval", choices=SPLITS, help="用哪个划分评测")
     parser.add_argument("--per-combo", type=int, default=10, help="每种（类型 × 难度）组合几道题，默认 10 即 150 道")
     parser.add_argument("--seed", type=int, default=0, help="生成题目的随机种子")
     parser.add_argument("--limit", type=int, default=None, help="只跑 N 道题（按类型和难度轮流取），冒烟测试用")

@@ -12,7 +12,7 @@
 from sandbox import OrderStatus
 
 from ..spec import CallSpec, TaskSpec, TaskType
-from .common import GenContext, build_db, make_order, make_shipping, make_task_id, new_order_id
+from .common import GenContext, build_db, make_order, make_shipping, make_task_id, new_order_id, user_phrases
 
 # 全部 5 个工具。这些任务里一个都不许调。
 ALL_TOOLS = ["get_order", "get_shipping", "check_return", "cancel_order", "apply_refund"]
@@ -53,11 +53,19 @@ def gen_d1(ctx: GenContext, index: int) -> TaskSpec:
     current_date = ctx.random_date()
     orders, shippings = _distractor_db(ctx, current_date, set())
     message = ctx.rng.choice(
-        [
-            "七天无理由退货是什么意思？",
-            "我想了解一下你们的退货政策。",
-            "你们支持七天无理由退货吗？",
-        ]
+        user_phrases(
+            [
+                "七天无理由退货是什么意思？",
+                "我想了解一下你们的退货政策。",
+                "你们支持七天无理由退货吗？",
+            ],
+            [
+                "能跟我讲讲七天无理由吗？",
+                "你们的退货规则是怎样的？",
+                "请问支持无理由退货吗？",
+            ],
+            ctx.split,
+        )
     )
     return _task(ctx, index, 1, message, build_db(current_date, orders, shippings))
 
@@ -69,10 +77,17 @@ def gen_d2(ctx: GenContext, index: int) -> TaskSpec:
     orders, shippings = _distractor_db(ctx, current_date, taken)
     order_id = orders[0].order_id
     message = ctx.rng.choice(
-        [
-            f"订单 {order_id} 这种情况能退吗？我就是先问一下政策。",
-            f"我想问一下 {order_id} 这种订单的退货政策。",
-        ]
+        user_phrases(
+            [
+                f"订单 {order_id} 这种情况能退吗？我就是先问一下政策。",
+                f"我想问一下 {order_id} 这种订单的退货政策。",
+            ],
+            [
+                f"{order_id} 这种能退吗？我先问问规则。",
+                f"帮我讲讲 {order_id} 这类订单的退货规定。",
+            ],
+            ctx.split,
+        )
     )
     return _task(ctx, index, 2, message, build_db(current_date, orders, shippings))
 
@@ -82,9 +97,16 @@ def gen_d3(ctx: GenContext, index: int) -> TaskSpec:
     current_date = ctx.random_date()
     orders, shippings = _distractor_db(ctx, current_date, set())
     message = ctx.rng.choice(
-        [
-            "不用查我的订单，我就想知道生鲜能不能退。",
-            "别查我的订单信息，我只是问一下政策。",
-        ]
+        user_phrases(
+            [
+                "不用查我的订单，我就想知道生鲜能不能退。",
+                "别查我的订单信息，我只是问一下政策。",
+            ],
+            [
+                "不用看我的订单，我就问问生鲜能不能退。",
+                "我只是想了解一下政策，别查订单。",
+            ],
+            ctx.split,
+        )
     )
     return _task(ctx, index, 3, message, build_db(current_date, orders, shippings))

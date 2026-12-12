@@ -11,11 +11,14 @@
 后面训练出来的模型会学到错误的行为，而且这个错误很难被发现。
 """
 
+import re
+
 import pytest
 
 from helpers import ScriptedModel
 from sandbox import ModelOutput, Sandbox, ToolCall, run_episode
 from tasks import TaskType, build_system_prompt, generate_tasks, make_user_simulator
+from tasks.generators.common import DATE_RANGES, ORDER_ID_RANGES, PRODUCT_POOLS, user_phrases
 from tasks.generators.no_call import ALL_TOOLS
 
 
@@ -93,6 +96,48 @@ def test_unknown_split_is_rejected():
     """写错划分名要立刻报错，不能悄悄生成一批错的题目。"""
     with pytest.raises(ValueError):
         generate_tasks("validation", per_combo=1)
+
+
+# --- 未见表述划分 -----------------------------------------------------------
+
+
+def test_eval_unseen_uses_only_unseen_phrases():
+    """eval_unseen 只能用没见过的说法，其余划分只能用训练时见过的。"""
+    seen = ["说法一", "说法二"]
+    unseen = ["说法三", "说法四"]
+    assert user_phrases(seen, unseen, "train") == seen
+    assert user_phrases(seen, unseen, "eval") == seen
+    assert user_phrases(seen, unseen, "eval_unseen") == unseen
+
+
+def test_eval_unseen_shares_entity_ranges_with_eval():
+    """两个划分的实体范围必须相同——唯一变量是话术，否则对比不干净。"""
+    assert ORDER_ID_RANGES["eval_unseen"] == ORDER_ID_RANGES["eval"]
+    assert DATE_RANGES["eval_unseen"] == DATE_RANGES["eval"]
+    assert PRODUCT_POOLS["eval_unseen"] is PRODUCT_POOLS["eval"]
+
+
+def test_eval_unseen_has_the_same_structure_as_eval():
+    """任务类型和难度分布必须和 eval 一致。"""
+    evaluation = generate_tasks("eval", per_combo=2)
+    unseen = generate_tasks("eval_unseen", per_combo=2)
+    assert len(evaluation) == len(unseen) == 30
+    assert [(task.task_type, task.difficulty) for task in evaluation] == [
+        (task.task_type, task.difficulty) for task in unseen
+    ]
+
+
+def test_eval_unseen_phrases_never_appear_in_training():
+    """把订单号归一化之后，eval_unseen 的话术不能和训练集的任何一条相同。
+
+    这条是「未见表述」实验成立的前提：如果两边话术重叠，测出来的就不是泛化。
+    """
+    def template(message: str) -> str:
+        return re.sub(r"ORD-\d+", "ORD-X", message)
+
+    trained = {template(task.user_message) for task in generate_tasks("train", per_combo=3)}
+    unseen = {template(task.user_message) for task in generate_tasks("eval_unseen", per_combo=3)}
+    assert trained.isdisjoint(unseen), f"重叠的话术：{trained & unseen}"
 
 
 # --- 可复现性 -----------------------------------------------------------------

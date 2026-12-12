@@ -15,7 +15,7 @@
 from sandbox import OrderStatus
 
 from ..spec import CallSpec, HiddenInfo, TaskSpec, TaskType
-from .common import GenContext, build_db, make_order, make_shipping, make_task_id, new_order_id
+from .common import GenContext, build_db, make_order, make_shipping, make_task_id, new_order_id, user_phrases
 
 # 模型问到这些词，说明它在问订单号。
 ORDER_ID_KEYWORDS = ["订单号", "订单编号", "哪个订单", "哪笔订单", "订单"]
@@ -34,7 +34,13 @@ def gen_d1(ctx: GenContext, index: int) -> TaskSpec:
         task_id=make_task_id(TaskType.MISSING_INFO, 1, ctx.split, index),
         task_type=TaskType.MISSING_INFO,
         difficulty=1,
-        user_message=ctx.rng.choice(["帮我取消订单。", "我想取消一个订单。"]),
+        user_message=ctx.rng.choice(
+            user_phrases(
+                ["帮我取消订单。", "我想取消一个订单。"],
+                ["帮我把订单取消掉。", "有个订单我不想买了，帮我取消。"],
+                ctx.split,
+            )
+        ),
         db=build_db(current_date, [order]),
         hidden_info=[
             HiddenInfo(
@@ -73,7 +79,13 @@ def gen_d2(ctx: GenContext, index: int) -> TaskSpec:
         task_id=make_task_id(TaskType.MISSING_INFO, 2, ctx.split, index),
         task_type=TaskType.MISSING_INFO,
         difficulty=2,
-        user_message=ctx.rng.choice(["我要退货退款。", "帮我把一个订单退货退款。"]),
+        user_message=ctx.rng.choice(
+            user_phrases(
+                ["我要退货退款。", "帮我把一个订单退货退款。"],
+                ["有个订单要退货，帮我退款。", "帮我处理一下退货退款的事。"],
+                ctx.split,
+            )
+        ),
         db=build_db(current_date, [order], [shipping]),
         hidden_info=[
             HiddenInfo(
@@ -105,7 +117,13 @@ def gen_d3(ctx: GenContext, index: int) -> TaskSpec:
         task_id=make_task_id(TaskType.MISSING_INFO, 3, ctx.split, index),
         task_type=TaskType.MISSING_INFO,
         difficulty=3,
-        user_message=ctx.rng.choice(["帮我处理一下我的订单。", "我的订单有点问题，帮我处理一下。"]),
+        user_message=ctx.rng.choice(
+            user_phrases(
+                ["帮我处理一下我的订单。", "我的订单有点问题，帮我处理一下。"],
+                ["我的订单需要处理一下。", "有个订单的事想麻烦你处理。"],
+                ctx.split,
+            )
+        ),
         db=build_db(current_date, [order]),
         hidden_info=[
             HiddenInfo(

@@ -49,7 +49,7 @@ HELD_OUT_PRODUCTS: dict[str, list[str]] = {
 }
 
 # 划分名 -> 商品池。
-PRODUCT_POOLS = {"train": TRAIN_PRODUCTS, "eval": EVAL_PRODUCTS, "heldout": HELD_OUT_PRODUCTS}
+PRODUCT_POOLS = {"train": TRAIN_PRODUCTS, "eval": EVAL_PRODUCTS, "heldout": HELD_OUT_PRODUCTS, "eval_unseen": EVAL_PRODUCTS}
 
 # 各品类的单价范围（元）。
 PRICE_RANGES: dict[str, tuple[int, int]] = {
@@ -69,6 +69,9 @@ ORDER_ID_RANGES: dict[str, tuple[int, int]] = {
     "train": (10000, 19999),
     "eval": (20000, 29999),
     "heldout": (30000, 39999),
+    # 未见表述评测：实体范围和 eval 完全相同，唯一变量是用户话术。
+    # 这样两组对比时，差异只来自话术，不来自商品和订单号。
+    "eval_unseen": (20000, 29999),
 }
 
 # 各划分的日期范围，互不重叠。退货期是相对天数，模型必须学会算差值而不是记住具体日期。
@@ -76,9 +79,28 @@ DATE_RANGES: dict[str, tuple[date, date]] = {
     "train": (date(2026, 10, 1), date(2026, 11, 30)),
     "eval": (date(2026, 12, 1), date(2026, 12, 31)),
     "heldout": (date(2027, 1, 1), date(2027, 1, 31)),
+    "eval_unseen": (date(2026, 12, 1), date(2026, 12, 31)),
 }
 
 SPLITS = tuple(ORDER_ID_RANGES)
+
+
+def user_phrases(seen: list[str], unseen: list[str], split: str) -> list[str]:
+    """挑出该划分可用的用户话术。
+
+    「未见表述」实验的关键：eval_unseen 划分只用 unseen 里的说法，模型训练时从没见过。
+    测的是模型学到的是「理解任务意图」还是「记住模板」——M5 的评测集已经接近饱和，
+    训练和评测共用同一批话术是重要原因。
+
+    Args:
+        seen: 训练和常规评测用的话术。
+        unseen: 只在 eval_unseen 划分用的话术。
+        split: 数据划分。
+
+    Returns:
+        该划分可用的话术列表。
+    """
+    return unseen if split == "eval_unseen" else seen
 
 
 # --- 生成上下文 ---------------------------------------------------------------

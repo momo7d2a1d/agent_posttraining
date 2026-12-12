@@ -136,15 +136,33 @@ def _refund_reply(record: ToolCallRecord, rng: random.Random) -> str:
 def _policy_answer(task: TaskSpec, rng: random.Random) -> str:
     """一个工具都没调：直接回答政策。
 
-    退货期天数和不可退品类从 Policy 里取，保证和系统提示词里的规则一致。
+    回答必须针对用户问的那一点，不能千篇一律地复述整段政策。
+    M5 的评测发现：千篇一律的政策模板会被模型学成「答不上来时的万能回复」——
+    它把用户提到的话题填进模板里，结果在信息缺失类任务上把「该问订单号」
+    的行为挤掉了（baseline 100% → SFT 后 0%）。
     """
+    message = task.user_message
     days = task.policy.return_window_days
     categories = "、".join(task.policy.non_returnable_categories)
+
+    if "生鲜" in message:
+        return rng.choice(
+            [
+                f"{categories}类商品不支持退货。",
+                f"生鲜和定制类商品不支持退货，其他商品签收后 {days} 天内可以退。",
+            ]
+        )
+    if "七天" in message or f"{days}天" in message:
+        return rng.choice(
+            [
+                f"意思是签收后 {days} 天内可以无理由退货，{categories}类商品除外。",
+                f"签收后 {days} 天内可以申请退货，{categories}类商品不支持。",
+            ]
+        )
     return rng.choice(
         [
-            f"根据售后政策：订单未发货可以直接取消；已发货或已签收的订单，签收后 {days} 天内、且商品不属于{categories}类，可以申请退货退款。",
-            f"我们的退货政策是：没发货的订单可以直接取消；签收后 {days} 天内、不是{categories}类商品的订单可以退货退款。",
-            f"简单说：未发货可以取消；签收后 {days} 天内且非{categories}类商品可以退货退款。",
+            f"未发货的订单可以直接取消；签收后 {days} 天内、不是{categories}类的商品可以退货退款。",
+            f"没发货可以取消；签收后 {days} 天内且非{categories}类商品可以退货退款。",
         ]
     )
 

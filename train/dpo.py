@@ -152,6 +152,7 @@ def main() -> None:
     parser.add_argument("--lora-dropout", type=float, default=0.05, help="LoRA 的 dropout")
     parser.add_argument("--seed", type=int, default=0, help="随机种子")
     parser.add_argument("--max-steps", type=int, default=None, help="只训练这么多步就停，验证环境用")
+    parser.add_argument("--save-every", type=int, default=None, help="每这么多步存一份 adapter，便于回头挑")
     args = parser.parse_args()
 
     random.seed(args.seed)
@@ -241,6 +242,12 @@ def main() -> None:
                 if global_step == 1 or global_step % 10 == 0:
                     elapsed = time.time() - started
                     print(f"epoch {epoch + 1}  step {global_step}/{total_steps}  loss {loss.item():.4f}  {elapsed:.0f} 秒", flush=True)
+                # DPO 容易过度优化：损失掉到 0 之后模型会退化，定期存一份便于回头挑。
+                if args.save_every is not None and global_step % args.save_every == 0:
+                    step_dir = Path(args.output) / f"step{global_step}"
+                    step_dir.mkdir(parents=True, exist_ok=True)
+                    model.save_pretrained(step_dir)
+                    print(f"adapter 已保存到 {step_dir}", flush=True)
                 if args.max_steps is not None and global_step >= args.max_steps:
                     break
         # 除以实际跑过的批次数，而不是 len(loader)：--max-steps 提前停下时两者不相等。

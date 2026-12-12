@@ -29,6 +29,7 @@ class QwenModel:
         dtype=None,
         max_new_tokens: int = 512,
         adapter_path: str | None = None,
+        base_adapter_path: str | None = None,
     ) -> None:
         """
         Args:
@@ -36,7 +37,9 @@ class QwenModel:
             device: 推理设备，``cpu`` 或 ``cuda``。
             dtype: 权重精度。CPU 用默认值（float32）即可，GPU 建议 bfloat16。
             max_new_tokens: 单轮最多生成多少 token。工具调用和回复都很短，512 足够。
-            adapter_path: LoRA adapter 目录。SFT 和 DPO 产出的是 adapter，评测时挂在基础模型上。
+            base_adapter_path: 训练前先合并进基础模型的 adapter。
+                DPO 是在 SFT 模型之上训练的，评测时要先把 SFT 的 adapter 合并进来。
+            adapter_path: LoRA adapter 目录，挂在基础模型上。
         """
         self.device = device
         self.max_new_tokens = max_new_tokens
@@ -45,6 +48,8 @@ class QwenModel:
         # 只有 ForConditionalGeneration 能对上。用纯文本的 ForCausalLM 加载会漏掉权重。
         # 我们不做视觉任务，视觉塔只是白占一点显存。
         self.model = AutoModelForImageTextToText.from_pretrained(model_path, dtype=dtype)
+        if base_adapter_path is not None:
+            self.model = PeftModel.from_pretrained(self.model, base_adapter_path).merge_and_unload()
         if adapter_path is not None:
             self.model = PeftModel.from_pretrained(self.model, adapter_path)
         self.model.to(device)

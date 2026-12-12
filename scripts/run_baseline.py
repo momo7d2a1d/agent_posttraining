@@ -128,6 +128,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="在评测集上跑 baseline")
     parser.add_argument("--model-path", required=True, help="模型目录")
     parser.add_argument("--adapter", default=None, help="LoRA adapter 目录，评测 SFT/DPO 模型时用")
+    parser.add_argument("--sft-adapter", default=None, help="评测 DPO 模型时，先合并进基础模型的 SFT adapter")
     parser.add_argument("--split", default="eval", choices=["train", "eval", "heldout"], help="用哪个划分评测")
     parser.add_argument("--per-combo", type=int, default=10, help="每种（类型 × 难度）组合几道题，默认 10 即 150 道")
     parser.add_argument("--seed", type=int, default=0, help="生成题目的随机种子")
@@ -149,6 +150,7 @@ def main() -> None:
         dtype=dtype,
         max_new_tokens=args.max_new_tokens,
         adapter_path=args.adapter,
+        base_adapter_path=args.sft_adapter,
     )
 
     finished = 0

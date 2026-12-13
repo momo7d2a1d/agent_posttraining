@@ -187,6 +187,10 @@ def main() -> None:
             "split": args.split,
             "seed": args.seed,
             "model_path": args.model_path,
+            # 记下 adapter 路径：不然报告里分不清哪份指标对应哪个 checkpoint
+            # （仓库里 sft / sft_v2 / sft_v3 这几份指标就是这么来的）。
+            "adapter": args.adapter,
+            "sft_adapter": args.sft_adapter,
         }
         (out_dir / "metrics.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
         print(f"\n结果已保存到 {out_dir}")

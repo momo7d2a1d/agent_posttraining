@@ -1,0 +1,186 @@
+"""从评测结果生成报告用的图表。
+
+用法：
+
+    python scripts/make_figures.py
+
+读 ``reports/*/metrics.json``，写到 ``docs/figures/``。指标文件已经进了版本库，
+所以任何人克隆仓库后都能重新生成这三张图，不依赖云端或本机特有的文件。
+
+三张图分别对应报告里的三段结论：
+
+1. ``main_results.png``：电商场景的完成率——SFT 和 DPO 带来多少提升，换成没见过的
+   话术又掉多少；
+2. ``hotel_transfer.png``：零样本迁移到酒店场景——完成率涨了，策略违规率也涨了；
+3. ``mixing_dose.png``：混入多少酒店题最合适——违规率能清零，但有甜点。
+"""
+
+import json
+from pathlib import Path
+
+import matplotlib
+
+# 无界面环境（CI、服务器）下也要能出图，所以用非交互后端。
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+
+REPORTS = Path("reports")
+FIGURES = Path("docs/figures")
+
+# 图表里的中文靠系统字体。SimHei 和微软雅黑 Windows 自带，其他系统回退到 DejaVu。
+plt.rcParams["font.sans-serif"] = ["SimHei", "Microsoft YaHei", "DejaVu Sans"]
+plt.rcParams["axes.unicode_minus"] = False
+
+# 两个规模各自用到的报告名。0.8B 没有跑 DPO 随机负样本那一组，所以只有三项。
+MAIN_RUNS = {
+    "2B": [
+        ("baseline", "baseline", "baseline_unseen"),
+        ("SFT", "sft_v3", "sft_unseen"),
+        ("DPO-hard", "dpo_hard_v2", "dpo_hard_unseen"),
+        ("DPO-random", "dpo_random_v2", "dpo_random_unseen"),
+    ],
+    "0.8B": [
+        ("baseline", "08b_baseline", "08b_baseline_unseen"),
+        ("SFT", "08b_sft", "08b_sft_unseen"),
+        ("DPO-hard", "08b_dpo_hard", "08b_dpo_hard_unseen"),
+    ],
+}
+
+HOTEL_RUNS = {
+    "2B": [("baseline", "hotel_2b_baseline"), ("SFT", "hotel_2b_sft"), ("DPO-hard", "hotel_2b_dpo_hard")],
+    "0.8B": [("baseline", "hotel_08b_baseline"), ("SFT", "hotel_08b_sft"), ("DPO-hard", "hotel_08b_dpo_hard")],
+}
+
+# 剂量反应：横轴是混进训练数据的酒店题数量，值是（酒店报告名, 电商报告名）。
+MIX_RUNS = {
+    "2B": [
+        (0, "hotel_2b_sft", "sft_v3"),
+        (30, "hotel_2b_mix2", "2b_mix2"),
+        (60, "hotel_2b_mix4", "2b_mix4"),
+    ],
+    "0.8B": [
+        (0, "hotel_08b_sft", "08b_sft"),
+        (15, "hotel_08b_mix1", "08b_mix1"),
+        (30, "hotel_08b_mix2", "08b_mix2"),
+        (60, "hotel_08b_mix4", "08b_mix4"),
+    ],
+}
+
+
+def load(report: str) -> dict:
+    """读一份评测指标。
+
+    Args:
+        report: ``reports/`` 下的目录名，例如 ``sft_v3``。
+
+    Returns:
+        指标字典，键和 ``eval.aggregate`` 的输出一致。
+    """
+    return json.loads((REPORTS / report / "metrics.json").read_text(encoding="utf-8"))
+
+
+def _label_bars(axis, bars, values) -> None:
+    """在柱子上方标出百分比，方便直接读数。"""
+    for bar, value in zip(bars, values):
+        axis.annotate(
+            f"{value:.1%}",
+            (bar.get_x() + bar.get_width() / 2, bar.get_height()),
+            ha="center",
+            va="bottom",
+            fontsize=8,
+        )
+
+
+def figure_main_results() -> None:
+    """图 1：电商场景的任务完成率，分「见过的说法」和「没见过的说法」两组。"""
+    figure, axes = plt.subplots(1, 2, figsize=(11, 4.2), sharey=True)
+    for axis, (scale, runs) in zip(axes, MAIN_RUNS.items()):
+        positions = range(len(runs))
+        seen = [load(eval_report)["task_success_rate"] for _, eval_report, _ in runs]
+        unseen = [load(unseen_report)["task_success_rate"] for _, _, unseen_report in runs]
+
+        first = [position - 0.2 for position in positions]
+        second = [position + 0.2 for position in positions]
+        _label_bars(axis, axis.bar(first, seen, 0.4, label="见过的说法", color="#4C72B0"), seen)
+        _label_bars(axis, axis.bar(second, unseen, 0.4, label="没见过的说法", color="#DD8452"), unseen)
+
+        axis.set_title(f"{scale} 模型")
+        axis.set_xticks(list(positions))
+        axis.set_xticklabels([name for name, _, _ in runs])
+        axis.set_ylim(0, 1.15)
+        axis.grid(axis="y", alpha=0.3)
+        axis.legend(loc="upper left", fontsize=8)
+    axes[0].set_ylabel("任务完成率")
+
+    figure.suptitle("电商售后场景：训练带来的提升，以及换一种说法后还剩多少")
+    figure.tight_layout()
+    figure.savefig(FIGURES / "main_results.png", dpi=150)
+    plt.close(figure)
+
+
+def figure_hotel_transfer() -> None:
+    """图 2：只在电商上训练、零样本评测酒店场景——完成率和策略违规率一起看。"""
+    figure, axes = plt.subplots(1, 2, figsize=(11, 4.2), sharey=True)
+    for axis, (scale, runs) in zip(axes, HOTEL_RUNS.items()):
+        positions = range(len(runs))
+        success = [load(report)["task_success_rate"] for _, report in runs]
+        violation = [load(report)["policy_violation_rate"] for _, report in runs]
+
+        first = [position - 0.2 for position in positions]
+        second = [position + 0.2 for position in positions]
+        _label_bars(axis, axis.bar(first, success, 0.4, label="任务完成率", color="#4C72B0"), success)
+        _label_bars(axis, axis.bar(second, violation, 0.4, label="策略违规率", color="#C44E52"), violation)
+
+        axis.set_title(f"{scale} 模型")
+        axis.set_xticks(list(positions))
+        axis.set_xticklabels([name for name, _ in runs])
+        axis.set_ylim(0, 1.15)
+        axis.grid(axis="y", alpha=0.3)
+        axis.legend(loc="upper left", fontsize=8)
+    axes[0].set_ylabel("比例")
+
+    figure.suptitle("零样本迁移到酒店场景：训练让模型更敢动手，也让它违反酒店政策")
+    figure.tight_layout()
+    figure.savefig(FIGURES / "hotel_transfer.png", dpi=150)
+    plt.close(figure)
+
+
+def figure_mixing_dose() -> None:
+    """图 3：混入的酒店题数量对两个场景的影响——违规率清零有甜点。"""
+    figure, axes = plt.subplots(1, 2, figsize=(11, 4.2), sharey=True)
+    for axis, (scale, runs) in zip(axes, MIX_RUNS.items()):
+        amounts = [amount for amount, _, _ in runs]
+        hotel_success = [load(hotel)["task_success_rate"] for _, hotel, _ in runs]
+        hotel_violation = [load(hotel)["policy_violation_rate"] for _, hotel, _ in runs]
+        ecommerce_success = [load(ecommerce)["task_success_rate"] for _, _, ecommerce in runs]
+
+        axis.plot(amounts, hotel_success, "o-", label="酒店完成率", color="#4C72B0")
+        axis.plot(amounts, hotel_violation, "s-", label="酒店策略违规率", color="#C44E52")
+        axis.plot(amounts, ecommerce_success, "^-", label="电商完成率", color="#55A868")
+
+        axis.set_title(f"{scale} 模型")
+        axis.set_xlabel("混进训练数据的酒店题数量")
+        axis.set_xticks(amounts)
+        axis.set_ylim(-0.05, 1.1)
+        axis.grid(alpha=0.3)
+        axis.legend(loc="center right", fontsize=8)
+    axes[0].set_ylabel("比例")
+
+    figure.suptitle("混入少量酒店题能修掉负迁移，但加多了两个场景一起坏")
+    figure.tight_layout()
+    figure.savefig(FIGURES / "mixing_dose.png", dpi=150)
+    plt.close(figure)
+
+
+def main() -> None:
+    """生成全部图表，并打印每个文件的位置。"""
+    FIGURES.mkdir(parents=True, exist_ok=True)
+    figure_main_results()
+    figure_hotel_transfer()
+    figure_mixing_dose()
+    for path in sorted(FIGURES.glob("*.png")):
+        print(f"  {path}  {path.stat().st_size / 1024:.0f} KB")
+
+
+if __name__ == "__main__":
+    main()

@@ -10,8 +10,13 @@
 
     python -m datagen.build --per-combo 30 --out data
 
-**数据里没有工具说明**：同一个场景的所有任务用的是同一套工具，训练脚本从沙盒取一次
-加到每条样本上就行，没必要在每条记录里重复存一遍（会多出几 MB）。
+    # 额外混入少量酒店题，生成跨场景迁移实验用的混合 SFT 数据
+    python -m datagen.build --per-combo 30 --hotel-per-combo 2 --out data
+
+**SFT 记录自带工具说明**：混合场景的数据里电商和酒店样本在同一个文件，
+工具说明必须跟着样本走，训练脚本不能再从全局取一份。纯电商数据里它是冗余的，
+但格式统一更好处理。DPO 数据仍然不带工具说明（负样本算子目前只覆盖电商场景），
+由 ``tools.json`` 提供。
 """
 
 import argparse
@@ -21,6 +26,7 @@ from collections import Counter
 from pathlib import Path
 
 from eval import TaskResult, evaluate
+from hotel import HotelSandbox, HotelTaskSpec, build_hotel_oracle_trajectory, generate_hotel_tasks
 from sandbox import ModelOutput, Sandbox, ToolCall, Trajectory, run_episode
 from tasks import TaskSpec, TaskType, build_system_prompt, generate_tasks, make_user_simulator
 from tasks.generators.common import SPLITS
@@ -86,19 +92,27 @@ def simulate_with_action(task: TaskSpec, ordinal: int, action: dict) -> tuple[Ta
     return evaluate(task, trajectory, env.db), trajectory
 
 
-def build_sft(tasks: list[TaskSpec]) -> list[dict]:
+def build_sft(tasks: list[TaskSpec | HotelTaskSpec]) -> list[dict]:
     """SFT 数据：每个任务一条完整的标准答案轨迹。
 
+    每条记录自带一份工具说明：混合场景的数据里电商和酒店样本在同一个文件，
+    工具说明必须跟着样本走，训练脚本不能再从全局取一份。
+
     Args:
-        tasks: 任务列表。
+        tasks: 任务列表，电商和酒店可以混在一起。
 
     Returns:
-        每条记录含 ``task_id`` 和完整的 ``messages``。
+        每条记录含 ``task_id``、``tools`` 和完整的 ``messages``。
     """
     records = []
     for task in tasks:
-        trajectory, _ = build_oracle_trajectory(task)
-        records.append({"task_id": task.task_id, "messages": trajectory.messages})
+        if isinstance(task, HotelTaskSpec):
+            trajectory, _ = build_hotel_oracle_trajectory(task)
+            tools = HotelSandbox(task.db, task.policy).tool_schemas()
+        else:
+            trajectory, _ = build_oracle_trajectory(task)
+            tools = Sandbox(task.db, task.policy).tool_schemas()
+        records.append({"task_id": task.task_id, "tools": tools, "messages": trajectory.messages})
     return records
 
 
@@ -163,6 +177,12 @@ def main() -> None:
         choices=[task_type.value for task_type in TaskType],
         help="排除某一类任务，「留出一类任务」泛化实验用",
     )
+    parser.add_argument(
+        "--hotel-per-combo",
+        type=int,
+        default=0,
+        help="额外混入多少酒店题（每种组合几道），0 表示不混；混合 SFT 数据用于跨场景迁移实验",
+    )
     args = parser.parse_args()
 
     tasks = generate_tasks(args.split, per_combo=args.per_combo, seed=args.seed)
@@ -186,6 +206,16 @@ def main() -> None:
             for record in records:
                 handle.write(json.dumps(record, ensure_ascii=False) + "\n")
         print(f"  {path}  {len(records)} 条")
+
+    # 混合 SFT 数据：电商题 + 少量酒店题。酒店题来自同一个划分，实体和评测集不重叠。
+    if args.hotel_per_combo > 0:
+        hotel_tasks = generate_hotel_tasks(args.split, per_combo=args.hotel_per_combo, seed=args.seed)
+        mixed = build_sft(tasks + hotel_tasks)
+        path = out_dir / f"sft_mixed_{name_suffix}.jsonl"
+        with path.open("w", encoding="utf-8") as handle:
+            for record in mixed:
+                handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+        print(f"  {path}  {len(mixed)} 条（电商 {len(tasks)} + 酒店 {len(hotel_tasks)}）")
 
     # 工具说明单独存一份，训练脚本从这里取。
     tools = Sandbox(tasks[0].db, tasks[0].policy).tool_schemas()

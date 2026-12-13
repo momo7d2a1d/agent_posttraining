@@ -152,7 +152,8 @@ class SFTDataset(Dataset):
     Args:
         path: jsonl 文件路径，每行一条含 ``messages`` 的记录。
         tokenizer: 分词器。
-        tools: 工具说明。
+        tools: 工具说明。记录自带 ``tools`` 时以记录为准（混合场景的数据用它），
+            没有时用这份默认说明。
         max_length: 超过这个长度的序列会被截断。
     """
 
@@ -170,7 +171,9 @@ class SFTDataset(Dataset):
 
     def __getitem__(self, index: int) -> dict:
         """返回一条样本的 ``input_ids`` 和 ``labels``（已截断）。"""
-        encoded = encode_with_mask(self.tokenizer, self.records[index]["messages"], self.tools)
+        record = self.records[index]
+        # 混合场景的数据里电商和酒店样本在同一个文件，工具说明必须跟着样本走。
+        encoded = encode_with_mask(self.tokenizer, record["messages"], record.get("tools", self.tools))
         input_ids = encoded["input_ids"][: self.max_length]
         labels = encoded["labels"][: self.max_length]
         return {"input_ids": torch.tensor(input_ids), "labels": torch.tensor(labels)}

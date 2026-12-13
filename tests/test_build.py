@@ -16,7 +16,9 @@ import pytest
 
 from datagen import build_dpo, build_sft, simulate_with_action
 from datagen.negatives import HARD_NEGATIVES
-from eval import TaskResult, evaluate
+from eval import TaskResult, evaluate, evaluate_hotel
+from hotel import HOTEL_TOOLS, build_hotel_oracle_trajectory, generate_hotel_tasks
+from sandbox import ECOMMERCE_TOOLS
 from tasks import generate_tasks
 from tasks.oracle import build_oracle_trajectory
 
@@ -25,6 +27,12 @@ from tasks.oracle import build_oracle_trajectory
 def tasks():
     """30 道训练题（每种组合 2 道），整个模块共用。"""
     return generate_tasks("train", per_combo=2)
+
+
+@pytest.fixture(scope="module")
+def hotel_tasks():
+    """15 道酒店训练题（每种组合 1 道），整个模块共用。"""
+    return generate_hotel_tasks("train", per_combo=1)
 
 
 def _is_worse(rejected: TaskResult, chosen: TaskResult) -> bool:
@@ -53,6 +61,30 @@ def test_sft_trajectories_all_succeed(tasks):
         trajectory, db = build_oracle_trajectory(task)
         result = evaluate(task, trajectory, db)
         assert result.success, f"{task.task_id}: {result.failure_details}"
+
+
+def test_hotel_sft_trajectories_all_succeed(hotel_tasks):
+    """酒店 SFT 数据的每条轨迹，用酒店评估器跑一遍必须成功且没有策略违规。"""
+    for record in build_sft(hotel_tasks):
+        task = _task_of(hotel_tasks, record["task_id"])
+        trajectory, db = build_hotel_oracle_trajectory(task)
+        result = evaluate_hotel(task, trajectory, db)
+        assert result.success, f"{task.task_id}: {result.failure_details}"
+        assert result.policy_violations == [], task.task_id
+
+
+def test_mixed_sft_records_carry_their_own_tools(tasks, hotel_tasks):
+    """混合数据里电商样本带电商工具、酒店样本带酒店工具。
+
+    训练脚本不能再从全局取一份工具说明，否则酒店样本会带着电商的工具去训练。
+    """
+    hotel_names = {spec.name for spec in HOTEL_TOOLS}
+    ecommerce_names = {spec.name for spec in ECOMMERCE_TOOLS}
+    for record in build_sft(tasks + hotel_tasks):
+        is_hotel = record["task_id"].startswith("hotel_")
+        names = {tool["function"]["name"] for tool in record["tools"]}
+        assert names == (hotel_names if is_hotel else ecommerce_names), record["task_id"]
+        assert record["messages"][0]["content"].startswith("你是酒店" if is_hotel else "你是电商")
 
 
 def test_hard_negatives_make_the_result_worse(tasks):

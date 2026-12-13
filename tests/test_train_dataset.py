@@ -91,6 +91,27 @@ def test_dataset_truncates_to_max_length(tmp_path):
     assert len(item["labels"]) == 20
 
 
+def test_dataset_prefers_tools_from_the_record(tmp_path):
+    """记录自带的工具说明优先于数据集级别的默认说明。
+
+    混合场景的数据里电商和酒店样本在同一个文件，工具说明必须跟着样本走，
+    否则酒店样本会带着电商的工具说明去训练。
+    """
+    record_tools = [
+        {"type": "function", "function": {"name": "get_booking", "parameters": {"type": "object", "properties": {}}}}
+    ]
+    path = tmp_path / "sft.jsonl"
+    record = {"tools": record_tools, "messages": MESSAGES}
+    path.write_text(json.dumps(record, ensure_ascii=False) + "\n", encoding="utf-8")
+
+    dataset = SFTDataset(path, FakeTokenizer(), TOOLS)
+    text = "".join(chr(token) for token in dataset[0]["input_ids"])
+    # 假分词器把工具说明渲染成第一段 system 内容，在第一条 user 消息之前。
+    system_part = text.split("<|im_start|>user")[0]
+    assert "get_booking" in system_part
+    assert "get_order" not in system_part
+
+
 def test_collate_pads_to_the_same_length():
     """补齐后长度一致，补齐位置不算 loss、也不参与注意力。"""
     batch = [

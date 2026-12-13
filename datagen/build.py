@@ -13,6 +13,10 @@
     # 额外混入少量酒店题，生成跨场景迁移实验用的混合 SFT 数据
     python -m datagen.build --per-combo 30 --hotel-per-combo 2 --out data
 
+    # 混合数据的电商部分复用现成文件：各组之间只差酒店题数量
+    python -m datagen.build --per-combo 30 --hotel-per-combo 2 \
+        --ecommerce-sft data/sft_train.jsonl --out data/mix30
+
 **SFT 记录自带工具说明**：混合场景的数据里电商和酒店样本在同一个文件，
 工具说明必须跟着样本走，训练脚本不能再从全局取一份。纯电商数据里它是冗余的，
 但格式统一更好处理。DPO 数据仍然不带工具说明（负样本算子目前只覆盖电商场景），
@@ -164,6 +168,23 @@ def build_dpo(tasks: list[TaskSpec], kind: str = "hard", seed: int = 0) -> list[
     return records
 
 
+def build_mixed_sft(ecommerce_records: list[dict], hotel_tasks: list[HotelTaskSpec]) -> list[dict]:
+    """混合 SFT 数据：电商记录 + 酒店记录。
+
+    电商记录由调用方决定是重新生成还是复用现成的文件。复用时它们和现有 checkpoint
+    的训练数据逐字节相同，混合数据里唯一的新东西就是酒店题——剂量反应实验要求
+    各组之间只差「酒店题数量」这一个变量。
+
+    Args:
+        ecommerce_records: 电商 SFT 记录。
+        hotel_tasks: 酒店任务。
+
+    Returns:
+        混合记录列表，前面是电商部分，后面是酒店部分。
+    """
+    return list(ecommerce_records) + build_sft(hotel_tasks)
+
+
 def main() -> None:
     """命令行入口：生成三份数据并写出 jsonl。"""
     parser = argparse.ArgumentParser(description="构建 SFT 和 DPO 训练数据")
@@ -182,6 +203,12 @@ def main() -> None:
         type=int,
         default=0,
         help="额外混入多少酒店题（每种组合几道），0 表示不混；混合 SFT 数据用于跨场景迁移实验",
+    )
+    parser.add_argument(
+        "--ecommerce-sft",
+        default=None,
+        help="混合数据的电商部分直接读这个文件，不重新生成；默认重新生成。"
+             "现有 checkpoint 是用 data/sft_train.jsonl 训的，剂量反应实验要复用同一份",
     )
     args = parser.parse_args()
 
@@ -210,12 +237,19 @@ def main() -> None:
     # 混合 SFT 数据：电商题 + 少量酒店题。酒店题来自同一个划分，实体和评测集不重叠。
     if args.hotel_per_combo > 0:
         hotel_tasks = generate_hotel_tasks(args.split, per_combo=args.hotel_per_combo, seed=args.seed)
-        mixed = build_sft(tasks + hotel_tasks)
+        if args.ecommerce_sft:
+            # 复用现成的电商数据：重新生成会换掉 90 条政策回答（M5 改过标准答案），
+            # 和现有 checkpoint 的训练数据就不是同一份了。
+            lines = Path(args.ecommerce_sft).read_text(encoding="utf-8").splitlines()
+            ecommerce_records = [json.loads(line) for line in lines if line.strip()]
+        else:
+            ecommerce_records = datasets["sft"]
+        mixed = build_mixed_sft(ecommerce_records, hotel_tasks)
         path = out_dir / f"sft_mixed_{name_suffix}.jsonl"
         with path.open("w", encoding="utf-8") as handle:
             for record in mixed:
                 handle.write(json.dumps(record, ensure_ascii=False) + "\n")
-        print(f"  {path}  {len(mixed)} 条（电商 {len(tasks)} + 酒店 {len(hotel_tasks)}）")
+        print(f"  {path}  {len(mixed)} 条（电商 {len(ecommerce_records)} + 酒店 {len(hotel_tasks)}）")
 
     # 工具说明单独存一份，训练脚本从这里取。
     tools = Sandbox(tasks[0].db, tasks[0].policy).tool_schemas()

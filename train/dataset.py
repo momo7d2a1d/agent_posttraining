@@ -116,36 +116,6 @@ def encode_with_mask(tokenizer, messages: list[dict], tools: list[dict]) -> dict
     return {"input_ids": input_ids, "labels": _mask_spans(encoding["offset_mapping"], input_ids, spans)}
 
 
-def encode_dpo_pair(tokenizer, record: dict, tools: list[dict]) -> dict:
-    """把一个偏好对编码成 chosen 和 rejected 两组 ``(input_ids, labels)``。
-
-    两组共用同一个 prompt，labels 只放开最后那条 assistant 消息（也就是 chosen 或 rejected
-    本身），prompt 里的历史轮次不算——DPO 比较的只是这个动作的 logp。
-
-    Args:
-        tokenizer: 分词器，必须是 fast tokenizer（要用 offset mapping）。
-        record: 一条偏好对，含 ``prompt``、``chosen``、``rejected``。
-        tools: 工具说明。
-
-    Returns:
-        ``{"chosen": {...}, "rejected": {...}}``，每项含 ``input_ids`` 和 ``labels``。
-    """
-    prompt_messages = to_template_messages(record["prompt"])
-    encoded = {}
-    for key in ("chosen", "rejected"):
-        messages = prompt_messages + to_template_messages(record[key])
-        full = _render(tokenizer, messages, tools, add_generation_prompt=False)
-        encoding = tokenizer(full, add_special_tokens=False, return_offsets_mapping=True)
-        input_ids = encoding["input_ids"]
-        assistant_count = sum(1 for message in messages if message["role"] == "assistant")
-        spans = _assistant_spans(full, assistant_count)
-        encoded[key] = {
-            "input_ids": input_ids,
-            "labels": _mask_spans(encoding["offset_mapping"], input_ids, spans[-1:]),
-        }
-    return encoded
-
-
 class SFTDataset(Dataset):
     """SFT 数据集：每条样本是一段完整的轨迹。
 

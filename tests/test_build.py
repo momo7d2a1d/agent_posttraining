@@ -14,7 +14,7 @@ import json
 
 import pytest
 
-from datagen import build_dpo, build_sft, simulate_with_action
+from datagen import build_dpo, build_mixed_sft, build_sft, simulate_with_action
 from datagen.negatives import HARD_NEGATIVES
 from eval import TaskResult, evaluate, evaluate_hotel
 from hotel import HOTEL_TOOLS, build_hotel_oracle_trajectory, generate_hotel_tasks
@@ -85,6 +85,20 @@ def test_mixed_sft_records_carry_their_own_tools(tasks, hotel_tasks):
         names = {tool["function"]["name"] for tool in record["tools"]}
         assert names == (hotel_names if is_hotel else ecommerce_names), record["task_id"]
         assert record["messages"][0]["content"].startswith("你是酒店" if is_hotel else "你是电商")
+
+
+def test_mixed_sft_keeps_reused_records_untouched(hotel_tasks):
+    """复用现成的电商数据时，它在混合数据里必须原封不动，后面只多出酒店样本。
+
+    剂量反应实验要求各组之间只差「酒店题数量」这一个变量，电商部分一旦被重新生成，
+    模型变好变坏就说不清是酒店题的作用还是电商数据换了。
+    """
+    ecommerce = [{"task_id": "simple_call_d1_train_0000", "messages": [{"role": "user", "content": "旧数据"}]}]
+
+    mixed = build_mixed_sft(ecommerce, hotel_tasks)
+
+    assert mixed[: len(ecommerce)] == ecommerce
+    assert [record["task_id"] for record in mixed[len(ecommerce) :]] == [task.task_id for task in hotel_tasks]
 
 
 def test_hard_negatives_make_the_result_worse(tasks):

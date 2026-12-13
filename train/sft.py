@@ -74,22 +74,20 @@ def find_lora_targets(model) -> list[str]:
 def enable_training_mode(model) -> None:
     """把模型切到训练模式。
 
-    transformers 5.27 的 ``train()`` 会顺手去 HuggingFace 下载激活算子，
-    云端连不上 HF 时直接抛 ValueError。算子只是加速优化，训练不依赖它，
-    所以捕获这个错误后直接设置各模块的 ``training`` 标志——
-    这正是 ``nn.Module.train()`` 做的事，只是不触发算子切换。
+    **为什么不直接调 ``model.train()``**：transformers 5.27 的 ``train()`` 会顺手去
+    HuggingFace 下载激活算子。云端连不上 HF 时它有时立刻抛 ValueError，有时干脆挂住
+    不返回——实测遇到过，训练卡在第一步之前。算子只是加速优化，训练不依赖它，
+    所以这里直接设置各模块的 ``training`` 标志：这正是 ``nn.Module.train()`` 做的事，
+    只是不触发算子切换。
+
+    代价是放弃那套加速算子。但云端本来就下载不到，之前的每次训练走的都是回退分支，
+    训练行为完全一样。
 
     Args:
         model: 模型。
     """
-    try:
-        model.train()
-    except ValueError as error:
-        if "kernels" not in str(error):
-            raise
-        print("Hub 算子不可用（云端连不上 HuggingFace），回退到参考实现", flush=True)
-        for module in model.modules():
-            module.training = True
+    for module in model.modules():
+        module.training = True
 
 
 def main() -> None:

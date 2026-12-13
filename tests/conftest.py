@@ -1,4 +1,4 @@
-"""测试共用的小型数据库。
+"""测试共用的小型数据库，以及可选依赖的处理。
 
 所有测试都用同一份订单数据，这样某个测试失败时能立刻知道是哪个订单、哪种状态
 出了问题。7 个订单覆盖了工具逻辑会遇到的全部状态组合：
@@ -16,11 +16,43 @@
 current_date 固定为 2026-12-10，和订单日期配套，不要随手改。
 """
 
+import importlib
 from datetime import date
 
 import pytest
 
 from sandbox import Database, Item, Order, OrderStatus, Sandbox, Shipping
+
+# 测试文件 -> 它 import 时需要的可选依赖。本地开发只装 pydantic 和 pytest
+# （requirements.txt），训练依赖（torch、peft）是可选的。
+OPTIONAL_DEPENDENCIES = {
+    "test_train_dataset.py": ("torch",),
+    "test_train_dpo.py": ("torch", "peft"),
+}
+
+
+def pytest_ignore_collect(collection_path, config):
+    """可选依赖没装时跳过对应的测试文件。
+
+    不处理的话，没装 peft 的机器上 ``python -m pytest`` 会因为一次 collection error
+    直接中断，整轮测试都跑不了——而那 220 个不依赖 torch 的测试本来是能跑的。
+
+    Args:
+        collection_path: pytest 正在收集的路径。
+        config: pytest 配置，用不到。
+
+    Returns:
+        True 表示跳过这个文件，None 表示交给 pytest 按默认规则处理。
+    """
+    required = OPTIONAL_DEPENDENCIES.get(collection_path.name)
+    if required is None:
+        return None
+    try:
+        for name in required:
+            importlib.import_module(name)
+    except ImportError:
+        return True
+    return None
 
 
 def build_db() -> Database:

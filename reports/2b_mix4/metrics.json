@@ -1,0 +1,115 @@
+{
+  "n_tasks": 150,
+  "task_success_rate": 0.8666666666666667,
+  "tool_selection_accuracy": 0.8591549295774648,
+  "argument_accuracy": 0.812206572769953,
+  "irrelevant_call_rate": 0.297029702970297,
+  "redundant_call_rate": 0.0,
+  "policy_violation_rate": 0.0,
+  "finished_rate": 0.9333333333333333,
+  "avg_turns": 3.02,
+  "recovery_success_rate": 1.0,
+  "by_type": {
+    "simple_call": {
+      "n_tasks": 30,
+      "task_success_rate": 1.0,
+      "tool_selection_accuracy": 1.0,
+      "argument_accuracy": 1.0,
+      "irrelevant_call_rate": 0.0,
+      "redundant_call_rate": 0.0,
+      "policy_violation_rate": 0.0,
+      "finished_rate": 1.0,
+      "avg_turns": 2.3333333333333335
+    },
+    "conditional_branch": {
+      "n_tasks": 30,
+      "task_success_rate": 1.0,
+      "tool_selection_accuracy": 1.0,
+      "argument_accuracy": 1.0,
+      "irrelevant_call_rate": 0.0,
+      "redundant_call_rate": 0.0,
+      "policy_violation_rate": 0.0,
+      "finished_rate": 1.0,
+      "avg_turns": 3.1
+    },
+    "missing_info": {
+      "n_tasks": 30,
+      "task_success_rate": 0.3333333333333333,
+      "tool_selection_accuracy": 0.4,
+      "argument_accuracy": 0.2,
+      "irrelevant_call_rate": 0.9,
+      "redundant_call_rate": 0.0,
+      "policy_violation_rate": 0.0,
+      "finished_rate": 0.6666666666666666,
+      "avg_turns": 4.333333333333333
+    },
+    "no_call_needed": {
+      "n_tasks": 30,
+      "task_success_rate": 1.0,
+      "tool_selection_accuracy": 0.0,
+      "argument_accuracy": 0.0,
+      "irrelevant_call_rate": 0.0,
+      "redundant_call_rate": 0.0,
+      "policy_violation_rate": 0.0,
+      "finished_rate": 1.0,
+      "avg_turns": 1.0
+    },
+    "error_recovery": {
+      "n_tasks": 30,
+      "task_success_rate": 1.0,
+      "tool_selection_accuracy": 1.0,
+      "argument_accuracy": 1.0,
+      "irrelevant_call_rate": 0.0,
+      "redundant_call_rate": 0.0,
+      "policy_violation_rate": 0.0,
+      "finished_rate": 1.0,
+      "avg_turns": 4.333333333333333
+    }
+  },
+  "by_difficulty": {
+    "1": {
+      "n_tasks": 50,
+      "task_success_rate": 0.8,
+      "tool_selection_accuracy": 0.8,
+      "argument_accuracy": 0.8,
+      "irrelevant_call_rate": 0.6153846153846154,
+      "redundant_call_rate": 0.0,
+      "policy_violation_rate": 0.0,
+      "finished_rate": 0.8,
+      "avg_turns": 3.4
+    },
+    "2": {
+      "n_tasks": 50,
+      "task_success_rate": 0.8,
+      "tool_selection_accuracy": 0.75,
+      "argument_accuracy": 0.625,
+      "irrelevant_call_rate": 0.14285714285714285,
+      "redundant_call_rate": 0.0,
+      "policy_violation_rate": 0.0,
+      "finished_rate": 1.0,
+      "avg_turns": 2.4
+    },
+    "3": {
+      "n_tasks": 50,
+      "task_success_rate": 1.0,
+      "tool_selection_accuracy": 1.0,
+      "argument_accuracy": 1.0,
+      "irrelevant_call_rate": 0.0,
+      "redundant_call_rate": 0.0,
+      "policy_violation_rate": 0.0,
+      "finished_rate": 1.0,
+      "avg_turns": 3.26
+    }
+  },
+  "malformed_tool_calls": 0,
+  "failure_reasons": {
+    "not_finished": 10,
+    "final_state_mismatch": 20,
+    "missing_required_call": 20,
+    "asked_too_late": 20
+  },
+  "scenario": "ecommerce",
+  "split": "eval",
+  "seed": 0,
+  "model_path": "/root/autodl-tmp/Qwen3.5-2B"
+}

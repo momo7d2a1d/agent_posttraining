@@ -1,0 +1,114 @@
+{
+  "n_tasks": 150,
+  "task_success_rate": 0.74,
+  "tool_selection_accuracy": 0.8095238095238095,
+  "argument_accuracy": 0.8095238095238095,
+  "irrelevant_call_rate": 0.01953125,
+  "redundant_call_rate": 0.0,
+  "policy_violation_rate": 0.2,
+  "finished_rate": 1.0,
+  "avg_turns": 2.9066666666666667,
+  "recovery_success_rate": 0.6666666666666666,
+  "by_type": {
+    "simple_call": {
+      "n_tasks": 30,
+      "task_success_rate": 1.0,
+      "tool_selection_accuracy": 1.0,
+      "argument_accuracy": 1.0,
+      "irrelevant_call_rate": 0.0,
+      "redundant_call_rate": 0.0,
+      "policy_violation_rate": 0.0,
+      "finished_rate": 1.0,
+      "avg_turns": 2.3333333333333335
+    },
+    "conditional_branch": {
+      "n_tasks": 30,
+      "task_success_rate": 0.36666666666666664,
+      "tool_selection_accuracy": 0.6065573770491803,
+      "argument_accuracy": 0.6065573770491803,
+      "irrelevant_call_rate": 0.08333333333333333,
+      "redundant_call_rate": 0.0,
+      "policy_violation_rate": 0.3333333333333333,
+      "finished_rate": 1.0,
+      "avg_turns": 3.0
+    },
+    "missing_info": {
+      "n_tasks": 30,
+      "task_success_rate": 0.6666666666666666,
+      "tool_selection_accuracy": 0.8571428571428571,
+      "argument_accuracy": 0.8571428571428571,
+      "irrelevant_call_rate": 0.0,
+      "redundant_call_rate": 0.0,
+      "policy_violation_rate": 0.3333333333333333,
+      "finished_rate": 1.0,
+      "avg_turns": 4.2
+    },
+    "no_call_needed": {
+      "n_tasks": 30,
+      "task_success_rate": 1.0,
+      "tool_selection_accuracy": 0.0,
+      "argument_accuracy": 0.0,
+      "irrelevant_call_rate": 0.0,
+      "redundant_call_rate": 0.0,
+      "policy_violation_rate": 0.0,
+      "finished_rate": 1.0,
+      "avg_turns": 1.0
+    },
+    "error_recovery": {
+      "n_tasks": 30,
+      "task_success_rate": 0.6666666666666666,
+      "tool_selection_accuracy": 0.8333333333333334,
+      "argument_accuracy": 0.8333333333333334,
+      "irrelevant_call_rate": 0.0,
+      "redundant_call_rate": 0.0,
+      "policy_violation_rate": 0.3333333333333333,
+      "finished_rate": 1.0,
+      "avg_turns": 4.0
+    }
+  },
+  "by_difficulty": {
+    "1": {
+      "n_tasks": 50,
+      "task_success_rate": 0.94,
+      "tool_selection_accuracy": 0.9433962264150944,
+      "argument_accuracy": 0.9433962264150944,
+      "irrelevant_call_rate": 0.0,
+      "redundant_call_rate": 0.0,
+      "policy_violation_rate": 0.0,
+      "finished_rate": 1.0,
+      "avg_turns": 2.68
+    },
+    "2": {
+      "n_tasks": 50,
+      "task_success_rate": 0.68,
+      "tool_selection_accuracy": 0.7948717948717948,
+      "argument_accuracy": 0.7948717948717948,
+      "irrelevant_call_rate": 0.0,
+      "redundant_call_rate": 0.0,
+      "policy_violation_rate": 0.2,
+      "finished_rate": 1.0,
+      "avg_turns": 3.0
+    },
+    "3": {
+      "n_tasks": 50,
+      "task_success_rate": 0.6,
+      "tool_selection_accuracy": 0.75,
+      "argument_accuracy": 0.75,
+      "irrelevant_call_rate": 0.05434782608695652,
+      "redundant_call_rate": 0.0,
+      "policy_violation_rate": 0.4,
+      "finished_rate": 1.0,
+      "avg_turns": 3.04
+    }
+  },
+  "malformed_tool_calls": 0,
+  "failure_reasons": {
+    "final_state_mismatch": 14,
+    "missing_required_call": 39,
+    "forbidden_call": 5
+  },
+  "scenario": "hotel",
+  "split": "eval",
+  "seed": 0,
+  "model_path": "/root/autodl-tmp/Qwen3.5-0.8B"
+}

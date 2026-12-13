@@ -13,3 +13,5 @@ __pycache__/
 .idea/
 # 云端跑出来的训练和评测日志，只在本机留档
 logs/
+# 评测轨迹每份几 MB，指标（metrics.json）进版本库，轨迹不进
+reports/*/trajectories.jsonl

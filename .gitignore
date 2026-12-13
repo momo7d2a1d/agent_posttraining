@@ -11,3 +11,5 @@ __pycache__/
 .pytest_cache/
 # PyCharm 的个人配置，换台机器没有意义
 .idea/
+# 云端跑出来的训练和评测日志，只在本机留档
+logs/

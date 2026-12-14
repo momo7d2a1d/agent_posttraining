@@ -144,7 +144,7 @@ def main() -> None:
     parser.add_argument("--epochs", type=int, default=1, help="训练轮数")
     parser.add_argument("--batch-size", type=int, default=1, help="每步的偏好对数")
     parser.add_argument("--grad-accum", type=int, default=8, help="梯度累积步数")
-    parser.add_argument("--learning-rate", type=float, default=1e-5, help="学习率")
+    parser.add_argument("--learning-rate", type=float, default=5e-7, help="学习率；1e-5 会让困难负样本塌缩")
     parser.add_argument("--beta", type=float, default=0.1, help="DPO 的 beta")
     parser.add_argument("--max-length", type=int, default=2048, help="超过这个长度的序列会被截断")
     parser.add_argument("--lora-r", type=int, default=16, help="LoRA 的秩")

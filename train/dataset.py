@@ -139,6 +139,17 @@ class SFTDataset(Dataset):
         """数据集里的轨迹条数。"""
         return len(self.records)
 
+    def untruncated_length(self, index: int) -> int:
+        """不截断的序列长度。
+
+        训练前用它检查有没有样本会被截断。用 ``__getitem__`` 拿到的是截断之后的长度，
+        超长警告永远不会触发——早期版本踩过这个坑，最长序列 1493、默认上限 2048，
+        所以当时没暴露出来。
+        """
+        record = self.records[index]
+        encoded = encode_with_mask(self.tokenizer, record["messages"], record.get("tools", self.tools))
+        return len(encoded["input_ids"])
+
     def __getitem__(self, index: int) -> dict:
         """返回一条样本的 ``input_ids`` 和 ``labels``（已截断）。"""
         record = self.records[index]

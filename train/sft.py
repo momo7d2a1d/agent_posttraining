@@ -118,7 +118,8 @@ def main() -> None:
     print(f"数据集：{len(dataset)} 条", flush=True)
 
     # 先统计序列长度：如果大量样本被截断，训练会丢掉后几轮 assistant 的监督信号。
-    lengths = [len(dataset[index]["input_ids"]) for index in range(len(dataset))]
+    # 用 untruncated_length 而不是 dataset[index]——后者拿到的是截断后的长度，警告永远不会触发。
+    lengths = [dataset.untruncated_length(index) for index in range(len(dataset))]
     print(f"序列长度：最短 {min(lengths)}，最长 {max(lengths)}，平均 {sum(lengths) / len(lengths):.0f}", flush=True)
     truncated = sum(1 for length in lengths if length > args.max_length)
     if truncated:

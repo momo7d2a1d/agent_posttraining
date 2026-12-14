@@ -197,6 +197,9 @@ def _rates(results: list[TaskResult]) -> dict:
 
     工具选择准确率和参数准确率用同一个分母（必需调用总数），
     所以参数准确率 <= 工具选择准确率，两者相减就是「选对工具但参数填错」的损失。
+
+    没有必需调用的任务（无须调用类）这两项是 None，不是 0.0——分母为 0 时写成 0.0
+    会被读成「模型全错」，实际是「这道题不考这个」。
     """
     total = len(results)
     required_total = sum(item.required_total for item in results)
@@ -204,8 +207,8 @@ def _rates(results: list[TaskResult]) -> dict:
     return {
         "n_tasks": total,
         "task_success_rate": sum(item.success for item in results) / total,
-        "tool_selection_accuracy": sum(item.tool_selection_hits for item in results) / required_total if required_total else 0.0,
-        "argument_accuracy": sum(item.argument_hits for item in results) / required_total if required_total else 0.0,
+        "tool_selection_accuracy": sum(item.tool_selection_hits for item in results) / required_total if required_total else None,
+        "argument_accuracy": sum(item.argument_hits for item in results) / required_total if required_total else None,
         "irrelevant_call_rate": sum(item.irrelevant_calls for item in results) / calls if calls else 0.0,
         "redundant_call_rate": sum(item.redundant_calls for item in results) / calls if calls else 0.0,
         "policy_violation_rate": sum(1 for item in results if item.policy_violations) / total,

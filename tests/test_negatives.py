@@ -142,3 +142,19 @@ def test_random_negative_always_returns_a_tool_call():
         for turn in turns_of(task):
             rejected = random_negative(task, turn, rng)
             assert rejected["tool_calls"]
+
+
+def test_random_negative_never_uses_a_real_order_id():
+    """随机负样本的订单号必须落在所有真实划分的号段之外。
+
+    号段重叠的话，造出来的「假订单号」可能恰好是评测集里的真订单——
+    一轮审核在 dpo_random 里发现过 3 例。
+    """
+    rng = random.Random(0)
+    for task in generate_tasks("eval", per_combo=1):
+        for turn in turns_of(task):
+            rejected = random_negative(task, turn, rng)
+            arguments = json.loads(rejected["tool_calls"][0]["function"]["arguments"])
+            order_id = arguments["order_id"]
+            assert order_id not in task.db.orders
+            assert not 10000 <= int(order_id.split("-")[1]) <= 39999, order_id

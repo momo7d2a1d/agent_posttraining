@@ -76,7 +76,9 @@ class QwenModel:
     def generate(self, prompt: str) -> str:
         """贪心生成一段文本。
 
-        用贪心而不是采样：同一个输入永远得到同一个输出，实验结果才可复现。
+        用贪心而不是采样：同一个输入在同一个环境下得到同一个输出，实验结果才可复现。
+        跨环境不保证逐位一致——不同 GPU、不同算子实现会让 logits 有细微差别，
+        实测同一配置重跑会有几个点的波动（见报告 5.6）。
         """
         # 特殊 token 已经由 chat template 写进文本里了，不要让分词器再加一遍。
         inputs = self.tokenizer(prompt, return_tensors="pt", add_special_tokens=False).to(self.device)

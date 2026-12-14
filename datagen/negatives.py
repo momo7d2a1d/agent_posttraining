@@ -289,9 +289,12 @@ def random_negative(task: TaskSpec, turn: Turn, rng: random.Random) -> dict:
     """随机挑一个工具、随机造参数——明显不合理，模型很容易分辨。
 
     任何决策点都能生成，所以不返回 None。
+
+    订单号落在 90000–99999：所有真实划分占用 10000–39999，随机负样本必须落在外面，
+    否则造出来的「假订单号」可能恰好是评测集里的真订单（一轮审核在 dpo_random 里发现过 3 例）。
     """
     tool = rng.choice(ALL_TOOLS)
-    arguments = {"order_id": f"ORD-{rng.randint(10000, 99999)}"}
+    arguments = {"order_id": f"ORD-{rng.randint(90000, 99999)}"}
     if tool == "apply_refund":
         arguments["amount"] = float(rng.randint(1, 1000))
         arguments["reason"] = "随机生成的理由"

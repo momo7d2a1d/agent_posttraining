@@ -1,10 +1,14 @@
 # 模型相关依赖。
 # 云端推理和训练用这份清单；本地也可以装（pip 给 Windows 装的是 CPU 版 torch），
 # 但本机下载模型权重太慢，模型相关的验证建议直接放到云端做。
+#
+# 版本：实验在云端跑的时候是 transformers 5.27，本机跑测试是 5.3.0。
+# 要复现实验结果建议锁定到 5.27——transformers 5.x 的 chat template 和算子加载行为
+# 会影响训练和推理，换版本不保证结果一致。
 
 # 张量计算和模型加载
 torch>=2.0
 # 分词器、chat template、模型结构
-transformers>=4.51
+transformers>=5.3
 # LoRA：训练时挂 adapter，评测时也要用它把 adapter 装回基础模型
 peft>=0.14

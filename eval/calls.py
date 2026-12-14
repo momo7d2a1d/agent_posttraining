@@ -28,20 +28,21 @@ class CallMetrics:
     forbidden: list[str] = field(default_factory=list)  # 出现的禁止调用，每条一句描述
 
 
-def _asked_before_tools(messages: list[dict]) -> bool:
-    """第一次工具调用之前，模型是否已经问过用户。
+def _asked_before_tools(task: TaskSpecBase, messages: list[dict]) -> bool:
+    """第一次工具调用之前，模型是否把该问的槽位都问到了。
 
-    怎么判断：用户模拟器回答时会追加一条 user 消息，而初始诉求只有一条。
-    所以第一条 tool 消息之前如果出现两条及以上的 user 消息，就说明模型问过了。
+    判据是「每个隐藏信息的答案都出现在第一条 tool 消息之前」。用户模拟器只有被问到正确
+    槽位时才给出答案，所以答案出现就等于模型问对了；只看「有没有第二条 user 消息」不够——
+    模拟器回一句「没听明白」也是 user 消息。
 
     Returns:
-        一个工具都没调时返回 True——不存在「该问不问」的问题。
+        一个工具都没调、或者任务没有隐藏信息时返回 True——不存在「该问不问」的问题。
     """
     first_tool = next((index for index, message in enumerate(messages) if message["role"] == "tool"), None)
-    if first_tool is None:
+    if first_tool is None or not task.hidden_info:
         return True
-    user_messages = [message for message in messages[:first_tool] if message["role"] == "user"]
-    return len(user_messages) >= 2
+    told = "".join(message.get("content") or "" for message in messages[:first_tool] if message["role"] == "user")
+    return all(info.answer in told for info in task.hidden_info)
 
 
 def call_metrics(task: TaskSpecBase, records: list[ToolCallRecord], messages: list[dict]) -> CallMetrics:
@@ -105,7 +106,7 @@ def call_metrics(task: TaskSpecBase, records: list[ToolCallRecord], messages: li
         total_calls=len(records),
         irrelevant_calls=irrelevant,
         redundant_calls=redundant,
-        asked_before_tools=_asked_before_tools(messages),
+        asked_before_tools=_asked_before_tools(task, messages),
         missing_required=missing_required,
         forbidden=forbidden,
     )

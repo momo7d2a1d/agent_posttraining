@@ -27,6 +27,11 @@ def make_user_simulator(task: TaskSpecBase) -> UserSimulator:
     模拟器是有状态的：每个任务一份，记录哪些槽位还没揭示。
     同一个任务跑多次必须重新调用这个函数，否则上一轮的揭示会漏到下一轮。
 
+    **只有问对了才给信息。** 模型的问题必须命中槽位的触发词，模拟器才会揭示那个槽位；
+    确实在提问、但一个槽位都没命中时，只回一句「没听明白」，不揭示任何信息。
+    早期版本在这里兜底揭示第一个槽位，结果「今天天气怎么样」也能拿到订单号——
+    那会让「该问不问」的测量虚高（一轮审核实测确认过）。
+
     参数类型是 ``TaskSpecBase`` 而不是电商的 ``TaskSpec``：模拟器只用 hidden_info，
     这部分两个场景共用，所以酒店任务也能直接用。
 
@@ -58,9 +63,8 @@ def make_user_simulator(task: TaskSpecBase) -> UserSimulator:
         # 模型可能一句话里问了多件事（订单号 + 要做什么），所以把所有被问到的槽位都揭示。
         matched = [info for info in pending if any(keyword in last_message for keyword in info.keywords)]
         if not matched:
-            # 兜底：模型确实在提问，但用词没命中任何槽位。
-            # 与其让对话卡死，不如把第一个还没说的信息给它。
-            matched = [pending[0]]
+            # 在提问，但没问到任何槽位：只说没听明白，不给信息。
+            return "抱歉，我没太听明白，您能说得具体一点吗？"
 
         for info in matched:
             pending.remove(info)

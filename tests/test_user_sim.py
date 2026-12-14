@@ -85,10 +85,19 @@ def test_stays_silent_when_not_asking():
     assert ask(simulator, "好的，我这就帮您取消。") is None
 
 
-def test_falls_back_to_first_pending_slot():
-    """模型确实在提问，但用词没命中任何槽位——给第一个还没说的信息，避免对话卡死。"""
+def test_irrelevant_question_reveals_nothing():
+    """模型确实在提问，但一个槽位都没问到：只回一句没听明白，不给任何信息。
+
+    早期版本在这里兜底揭示第一个槽位，结果「今天天气怎么样」也能拿到订单号——
+    那会让「该问不问」的测量虚高。
+    """
     simulator = make_user_simulator(make_task([ORDER_INFO, INTENT_INFO]))
-    assert ask(simulator, "请问您贵姓？") == ORDER_INFO.answer
+    answer = ask(simulator, "今天天气怎么样？")
+    assert answer is not None
+    assert ORDER_INFO.value not in answer
+    assert INTENT_INFO.value not in answer
+    # 信息没被消耗，之后问对了照样拿得到。
+    assert ask(simulator, "请问您的订单号是多少？") == ORDER_INFO.answer
 
 
 def test_returns_none_after_everything_is_revealed():
@@ -106,10 +115,12 @@ def test_reveals_multiple_slots_in_one_question():
 
 
 def test_each_slot_is_revealed_only_once():
-    """同一个槽位不会重复给出，否则模型可能反复问同一件事。"""
+    """同一个槽位不会重复给出：再问一次已经说过的信息，什么都拿不到。"""
     simulator = make_user_simulator(make_task([ORDER_INFO, INTENT_INFO]))
     assert ask(simulator, "请问订单号是多少？") == ORDER_INFO.answer
-    assert ask(simulator, "请问订单号是多少？") == INTENT_INFO.answer
+    answer = ask(simulator, "请问订单号是多少？")
+    assert ORDER_INFO.answer not in answer
+    assert INTENT_INFO.answer not in answer
 
 
 def test_simulators_are_independent():

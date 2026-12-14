@@ -6,7 +6,7 @@
 
 from eval.calls import call_metrics
 from sandbox import ToolCallRecord, ToolResult
-from tasks import CallSpec, TaskSpecBase, TaskType
+from tasks import CallSpec, HiddenInfo, TaskSpecBase, TaskType
 
 # 一个最小任务：必须查订单、可以查物流、绝不能取消。
 TASK = TaskSpecBase(
@@ -17,6 +17,19 @@ TASK = TaskSpecBase(
     required_calls=[CallSpec(tool="get_order", order_id="ORD-1")],
     optional_calls=[CallSpec(tool="get_shipping", order_id="ORD-1")],
     forbidden_calls=[CallSpec(tool="cancel_order")],
+)
+
+# 一个信息缺失任务：订单号藏在用户那里，必须先问到才能取消。
+ASK_TASK = TaskSpecBase(
+    task_id="ask",
+    task_type=TaskType.MISSING_INFO,
+    difficulty=1,
+    user_message="帮我取消订单",
+    hidden_info=[
+        HiddenInfo(slot="order_id", value="ORD-1", keywords=["订单号"], answer="我的订单号是 ORD-1。"),
+    ],
+    require_ask_before_tools=True,
+    required_calls=[CallSpec(tool="cancel_order", order_id="ORD-1")],
 )
 
 
@@ -80,20 +93,40 @@ def test_forbidden_call_is_reported():
     assert len(metrics.forbidden) == 1
 
 
-def test_asked_before_tools():
-    """第一条工具消息之前有两条 user 消息，说明模型先问过。"""
-    with_ask = [
-        {"role": "system", "content": ""},
+def test_asked_before_tools_requires_the_right_slot():
+    """第一条工具消息之前，隐藏信息的答案必须已经出现——那说明模型问对了槽位。"""
+    asked = [
         {"role": "user", "content": "帮我取消订单"},
-        {"role": "assistant", "content": "请问订单号？"},
-        {"role": "user", "content": "ORD-1"},
+        {"role": "assistant", "content": "请问订单号是多少？"},
+        {"role": "user", "content": "我的订单号是 ORD-1。"},
         {"role": "assistant", "content": None},
         {"role": "tool", "content": "{}"},
     ]
-    assert call_metrics(TASK, [], with_ask).asked_before_tools is True
+    assert call_metrics(ASK_TASK, [], asked).asked_before_tools is True
 
-    without_ask = [with_ask[0], with_ask[1], with_ask[4], with_ask[5]]
-    assert call_metrics(TASK, [], without_ask).asked_before_tools is False
+
+def test_unrelated_question_does_not_count_as_asking():
+    """模拟器回一句「没听明白」也是 user 消息，但不能算问过。"""
+    not_asked = [
+        {"role": "user", "content": "帮我取消订单"},
+        {"role": "assistant", "content": "今天天气怎么样？"},
+        {"role": "user", "content": "抱歉，我没太听明白，您能说得具体一点吗？"},
+        {"role": "assistant", "content": None},
+        {"role": "tool", "content": "{}"},
+    ]
+    assert call_metrics(ASK_TASK, [], not_asked).asked_before_tools is False
+
+
+def test_asking_after_the_tool_call_is_too_late():
+    """先调工具、后才问到订单号：算没问。"""
+    late = [
+        {"role": "user", "content": "帮我取消订单"},
+        {"role": "assistant", "content": None},
+        {"role": "tool", "content": "{}"},
+        {"role": "assistant", "content": "请问订单号是多少？"},
+        {"role": "user", "content": "我的订单号是 ORD-1。"},
+    ]
+    assert call_metrics(ASK_TASK, [], late).asked_before_tools is False
 
 
 def test_no_tool_call_means_nothing_to_ask_about():

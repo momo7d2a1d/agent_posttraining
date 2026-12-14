@@ -5,7 +5,7 @@
     python scripts/make_report_docx.py
 
 读 ``docs/REPORT.md``，写 ``docs/REPORT.docx``。只支持报告用到的那部分 Markdown：
-标题、段落、表格、列表、代码块、图片。
+标题、段落、表格、列表、代码块、图片，以及表格上方以「表：」开头的标题行。
 
 为什么不用 office-docx 的 MCP 工具：它的 ``apply_ops`` 拒绝 op 里的数字字段
 （字号、图片宽度、块索引），图片只能追加到文末且固定 480 像素，目录和表格样式也做不了。
@@ -13,11 +13,12 @@ python-docx 能完全控制排版，所以用它。
 
 排版约定：
 
-- 封面（标题、副标题、摘要、日期）单独一页；
-- 目录页放一个 TOC 域，Word 打开时按标题生成条目和页码（右键 → 更新域）；
-- 正文的 ``##`` 是章，``###`` 是节，对应 Word 的标题 1 和标题 2；
-- 表格用 Table Grid 样式，表头加粗并加浅蓝底纹；
-- 图片按正文宽度（16 厘米）等比缩放，下方是居中的图注。
+- 封面、摘要、目录各占一页，正文从「1. 引言」开始；
+- 目录是 TOC 域，并在文档设置里打开「打开时更新域」，Word 打开后自动生成条目和页码；
+- 正文的 ``##`` / ``###`` / ``####`` 对应 Word 的标题 1 / 2 / 3；
+- 表格用 Table Grid 样式，表头加粗加浅蓝底纹，表格上方有「表 N　标题」；
+- 图片按正文宽度（16 厘米）等比缩放、居中，下方是「图 N　图注」；
+- 列表自己渲染编号和项目符号（python-docx 默认的 List Number 样式每条都从 1 重新编号）。
 """
 
 import re
@@ -33,7 +34,8 @@ from docx.shared import Cm, Pt, RGBColor
 REPORT = Path("docs/REPORT.md")
 OUTPUT = Path("docs/REPORT.docx")
 
-# 封面日期。报告是 2026 年 12 月写的，写死在这里是因为 Markdown 里没有日期。
+# 封面上的两行信息。报告里没有，写死在这里。
+COVER_METHOD = "模型：Qwen3.5-2B / Qwen3.5-0.8B　·　方法：LoRA SFT + DPO"
 COVER_DATE = "2026 年 12 月"
 
 # 配色：标题用深蓝，表头底纹用浅蓝，代码块用浅灰。
@@ -43,7 +45,7 @@ COLOR_MUTED = RGBColor(0x59, 0x59, 0x59)
 FILL_HEADER = "D9E2F3"
 FILL_CODE = "F2F2F2"
 
-# 正文和标题的中文字体。python-docx 默认模板里西文是 Calibri，中文要单独设 eastAsia。
+# 字体。python-docx 默认模板里西文是 Calibri，中文要单独设 eastAsia。
 CJK_FONT = "微软雅黑"
 LATIN_FONT = "Calibri"
 MONO_FONT = "Consolas"
@@ -54,6 +56,25 @@ INLINE = re.compile(r"(\*\*.+?\*\*|`[^`]+`)")
 TOC_LINK = re.compile(r"^\s*-\s+\[.+\]\(#.+\)\s*$")
 # 图片：![图注](路径)
 IMAGE = re.compile(r"^!\[(.*)\]\((.+)\)$")
+# 列表项：- / * / 1.
+LIST_ITEM = re.compile(r"^(\s*)([-*]|\d+\.)\s+(.*)$")
+# 判断中文用：中日韩统一表意文字、中文标点和全角字符。
+CJK = re.compile(r"[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]")
+CJK_PUNCT = re.compile(r"[，。、；：？！）」』】》]")
+
+
+def join(prev: str, line: str) -> str:
+    """把折行的两行接起来。
+
+    中文段落按行折行后直接用空格拼接，会在汉字之间留下多余的空格（「运行器 一行代码」）。
+    所以：中文接中文、中文标点后面，都不插空格；其余情况（英文、数字之间）插空格。
+    """
+    if not prev or not line:
+        return prev + line
+    left, right = prev[-1], line[0]
+    if CJK_PUNCT.match(left) or (CJK.match(left) and CJK.match(right)):
+        return prev + line
+    return prev + " " + line
 
 
 def set_cjk_font(run_or_style, latin: str = LATIN_FONT, cjk: str = CJK_FONT) -> None:
@@ -71,7 +92,10 @@ def shade(element, fill: str) -> None:
     shd = OxmlElement("w:shd")
     shd.set(qn("w:val"), "clear")
     shd.set(qn("w:fill"), fill)
-    element.get_or_add_tcPr().append(shd) if element.tag.endswith("}tc") else element.get_or_add_pPr().append(shd)
+    if element.tag.endswith("}tc"):
+        element.get_or_add_tcPr().append(shd)
+    else:
+        element.get_or_add_pPr().append(shd)
 
 
 def add_field(paragraph, instruction: str, placeholder: str = "") -> None:
@@ -108,21 +132,38 @@ def add_runs(paragraph, text: str) -> None:
             set_cjk_font(run, MONO_FONT, MONO_FONT)
             run.font.size = Pt(9.5)
         else:
-            paragraph.add_run(text=part)
+            paragraph.add_run(part)
 
 
-def add_heading(document: Document, text: str, level: int) -> None:
+def add_heading(document: Document, text: str, level: int, page_break: bool = False) -> None:
     """标题也要渲染行内格式，否则 `model.train()` 这种带反引号的标题会原样显示。"""
     paragraph = document.add_heading("", level=level)
+    # 只在需要分页时写这个属性：设成 False 会往 XML 里写一条显式的「关」标记。
+    if page_break:
+        paragraph.paragraph_format.page_break_before = True
     add_runs(paragraph, text)
 
 
+def add_caption(document: Document, label: str, text: str) -> None:
+    """图表的编号和标题：9 pt 灰色，表题在表上方，图注在图下方。"""
+    paragraph = document.add_paragraph()
+    paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    paragraph.paragraph_format.space_before = Pt(8)
+    paragraph.paragraph_format.space_after = Pt(4)
+    run = paragraph.add_run(f"{label}　{text}")
+    set_cjk_font(run)
+    run.font.size = Pt(9)
+    run.font.color.rgb = COLOR_MUTED
+
+
 def build_styles(document: Document) -> None:
-    """设置页面、正文和各级标题的样式。"""
+    """设置页面、正文、各级标题、页眉页脚，以及「打开时更新域」。"""
     section = document.sections[0]
     section.page_width, section.page_height = Cm(21), Cm(29.7)  # A4
     section.top_margin = section.bottom_margin = Cm(2.54)
     section.left_margin = section.right_margin = Cm(2.54)
+    # 封面不要页眉页脚，所以打开「首页不同」。
+    section.different_first_page_header_footer = True
 
     normal = document.styles["Normal"]
     set_cjk_font(normal)
@@ -130,10 +171,11 @@ def build_styles(document: Document) -> None:
     normal.paragraph_format.line_spacing = 1.5
     normal.paragraph_format.space_after = Pt(6)
 
-    # 章（##）和节（###）分别映射到 Word 的标题 1 和标题 2。
+    # 章（##）、节（###）、小节（####）分别映射到 Word 的标题 1 / 2 / 3。
     for name, size, color, before, after in (
         ("Heading 1", 16, COLOR_CHAPTER, 18, 8),
         ("Heading 2", 13, COLOR_SECTION, 12, 6),
+        ("Heading 3", 11, COLOR_MUTED, 10, 4),
     ):
         style = document.styles[name]
         set_cjk_font(style)
@@ -143,31 +185,38 @@ def build_styles(document: Document) -> None:
         style.paragraph_format.space_before = Pt(before)
         style.paragraph_format.space_after = Pt(after)
 
-    # 页脚居中放页码。
+    header = section.header.paragraphs[0]
+    header.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+    run = header.add_run("面向多步任务的 Agent 后训练与行为优化 · 实验报告")
+    set_cjk_font(run)
+    run.font.size = Pt(9)
+    run.font.color.rgb = COLOR_MUTED
+
     footer = section.footer.paragraphs[0]
     footer.alignment = WD_ALIGN_PARAGRAPH.CENTER
     add_field(footer, "PAGE")
-    for run in footer.runs:
-        set_cjk_font(run)
-        run.font.size = Pt(9)
-        run.font.color.rgb = COLOR_MUTED
+    for footer_run in footer.runs:
+        set_cjk_font(footer_run)
+        footer_run.font.size = Pt(9)
+        footer_run.font.color.rgb = COLOR_MUTED
+
+    # 让 Word 打开文档时自动更新域，目录的条目和页码才会生成。
+    update = OxmlElement("w:updateFields")
+    update.set(qn("w:val"), "true")
+    document.settings.element.append(update)
 
 
-def add_cover(document: Document, title: str, abstract: str) -> None:
-    """封面：主标题、副标题、摘要、日期，单独占一页。"""
+def add_cover(document: Document, title: str) -> None:
+    """封面：主标题、副标题、方法、日期，单独占一页。"""
     # 报告标题是「实验报告：面向多步任务的 Agent 后训练与行为优化」，冒号前后拆成主副标题。
     subtitle, _, main_title = title.partition("：")
     if not main_title:
         main_title, subtitle = title, ""
-    # 封面是居中的一整段，行内格式渲染出来反而乱，直接去掉标记。
-    # 只去成对的 ** 和 `，不能按字符删——路径里的 *（reports/*/metrics.json）要留着。
-    plain = re.sub(r"\*\*(.+?)\*\*", r"\1", abstract)
-    plain = re.sub(r"`([^`]+)`", r"\1", plain)
 
     for text, size, color, space_before in (
-        (main_title, 26, COLOR_CHAPTER, 120),
+        (main_title, 26, COLOR_CHAPTER, 130),
         (subtitle, 16, COLOR_SECTION, 12),
-        (plain, 11, COLOR_MUTED, 36),
+        (COVER_METHOD, 11, COLOR_MUTED, 48),
         (COVER_DATE, 11, COLOR_MUTED, 12),
     ):
         if not text:
@@ -182,13 +231,23 @@ def add_cover(document: Document, title: str, abstract: str) -> None:
         run.bold = size >= 16
 
 
+def add_abstract_page(document: Document, paragraphs: list[str]) -> None:
+    """摘要页：单独一页，标题进目录。"""
+    add_heading(document, "摘要", 1, page_break=True)
+    for text in paragraphs:
+        paragraph = document.add_paragraph()
+        paragraph.paragraph_format.first_line_indent = Pt(21)  # 首行缩进两个字
+        add_runs(paragraph, text)
+
+
 def add_toc_page(document: Document) -> None:
     """目录页：标题加 TOC 域，单独占一页。"""
     heading = document.add_paragraph()
     heading.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    heading.paragraph_format.page_break_before = True
     heading.paragraph_format.space_before = Pt(24)
     heading.paragraph_format.space_after = Pt(18)
-    run = heading.add_run("目录")
+    run = heading.add_run("目　录")
     set_cjk_font(run)
     run.font.size = Pt(18)
     run.bold = True
@@ -196,7 +255,7 @@ def add_toc_page(document: Document) -> None:
 
     toc = document.add_paragraph()
     # \o "1-2" 收标题 1 和 2；\h 加超链接；\z 隐藏 Web 视图的页码；\u 用大纲级别。
-    add_field(toc, 'TOC \\o "1-2" \\h \\z \\u', "（在 Word 里右键 → 更新域，生成目录）")
+    add_field(toc, 'TOC \\o "1-2" \\h \\z \\u', "（目录在 Word 打开时自动生成）")
 
 
 def add_table(document: Document, rows: list[list[str]]) -> None:
@@ -217,7 +276,23 @@ def add_table(document: Document, rows: list[list[str]]) -> None:
                     run.bold = True
             if row_index == 0:
                 shade(cell._tc, FILL_HEADER)
-    document.add_paragraph()
+    document.add_paragraph().paragraph_format.space_after = Pt(0)
+
+
+def add_list(document: Document, items: list[tuple[str, str]]) -> None:
+    """列表：自己渲染编号和项目符号，悬挂缩进让折行对齐。
+
+    python-docx 默认的 List Number 样式每条都从 1 重新编号，所以不用它。
+    """
+    number = 0
+    for style, text in items:
+        number += 1
+        marker = "• " if style == "bullet" else f"{number}. "
+        paragraph = document.add_paragraph()
+        paragraph.paragraph_format.left_indent = Cm(0.7)
+        paragraph.paragraph_format.first_line_indent = Cm(-0.7)
+        paragraph.paragraph_format.space_after = Pt(4)
+        add_runs(paragraph, marker + text)
 
 
 def add_code_block(document: Document, lines: list[str]) -> None:
@@ -234,7 +309,7 @@ def add_code_block(document: Document, lines: list[str]) -> None:
         run.font.size = Pt(9)
 
 
-def add_image(document: Document, alt: str, path: Path) -> None:
+def add_image(document: Document, number: int, alt: str, path: Path) -> None:
     """图片：按正文宽度等比缩放、居中，下方加图注。"""
     if not path.exists():
         document.add_paragraph(f"（缺图：{path}）")
@@ -242,12 +317,7 @@ def add_image(document: Document, alt: str, path: Path) -> None:
     picture = document.add_picture(str(path), width=Cm(16))
     document.paragraphs[-1].alignment = WD_ALIGN_PARAGRAPH.CENTER
     picture.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    caption = document.add_paragraph()
-    caption.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    run = caption.add_run(alt)
-    set_cjk_font(run)
-    run.font.size = Pt(9)
-    run.font.color.rgb = COLOR_MUTED
+    add_caption(document, f"图 {number}", alt)
 
 
 def parse_blocks(lines: list[str]) -> list[tuple]:
@@ -262,7 +332,10 @@ def parse_blocks(lines: list[str]) -> list[tuple]:
     def flush() -> None:
         """把正在累积的段落、表格、列表收尾成块。"""
         if paragraph:
-            blocks.append(("para", " ".join(paragraph)))
+            text = ""
+            for line in paragraph:
+                text = join(text, line)
+            blocks.append(("para", text))
             paragraph.clear()
         if table:
             blocks.append(("table", table.copy()))
@@ -285,40 +358,54 @@ def parse_blocks(lines: list[str]) -> list[tuple]:
             code.append(line)
             continue
 
-        if not line.strip() or TOC_LINK.match(line):
+        stripped = line.strip()
+        if not stripped or TOC_LINK.match(line):
             flush()
             continue
-
-        if line.startswith("### "):
+        if stripped.startswith("表："):
             flush()
-            blocks.append(("heading", 2, line[4:].strip()))
-        elif line.startswith("## "):
-            flush()
-            blocks.append(("heading", 1, line[3:].strip()))
-        elif line.startswith("# "):
-            flush()
-            blocks.append(("title", line[2:].strip()))
-        elif line.startswith("|"):
-            cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+            blocks.append(("table_caption", stripped[2:].strip()))
+            continue
+        if stripped.startswith("|"):
+            cells = [cell.strip() for cell in stripped.strip("|").split("|")]
             # 表格的第二行是分隔行（|---|---|），不是数据。
             if not all(set(cell) <= set("-: ") for cell in cells):
                 table.append(cells)
-        elif re.match(r"^\s*[-*]\s+", line):
+            continue
+
+        item = LIST_ITEM.match(line)
+        if item:
             if table:
                 flush()
-            list_items.append(("bullet", re.sub(r"^\s*[-*]\s+", "", line)))
-        elif re.match(r"^\s*\d+\.\s+", line):
-            if table:
-                flush()
-            list_items.append(("number", re.sub(r"^\s*\d+\.\s+", "", line)))
-        elif IMAGE.match(line):
+            kind = "number" if item.group(2)[0].isdigit() else "bullet"
+            list_items.append((kind, item.group(3)))
+            continue
+        # 缩进的行是上一个列表项的续行。
+        if list_items and line.startswith((" ", "\t")):
+            kind, text = list_items[-1]
+            list_items[-1] = (kind, join(text, stripped))
+            continue
+
+        if table or list_items:
             flush()
-            alt, path = IMAGE.match(line).groups()
+        if line.startswith("#### "):
+            flush()
+            blocks.append(("heading", 3, stripped[5:]))
+        elif line.startswith("### "):
+            flush()
+            blocks.append(("heading", 2, stripped[4:]))
+        elif line.startswith("## "):
+            flush()
+            blocks.append(("heading", 1, stripped[3:]))
+        elif line.startswith("# "):
+            flush()
+            blocks.append(("title", stripped[2:]))
+        elif IMAGE.match(stripped):
+            flush()
+            alt, path = IMAGE.match(stripped).groups()
             blocks.append(("image", alt, path))
         else:
-            if table or list_items:
-                flush()
-            paragraph.append(line.strip())
+            paragraph.append(stripped)
     flush()
     return blocks
 
@@ -327,52 +414,61 @@ def main() -> None:
     """解析报告、写 Word 文档。"""
     blocks = parse_blocks(REPORT.read_text(encoding="utf-8").splitlines())
 
-    # 报告开头的标题和摘要拿去做封面，后面的块才是正文。
     title = next((block[1] for block in blocks if block[0] == "title"), "实验报告")
-    abstract_parts = []
+    abstract: list[str] = []
+    in_abstract = False
     for block in blocks:
-        if block[0] == "title":
+        if block[0] == "heading" and block[2] == "摘要":
+            in_abstract = True
             continue
-        if block[0] != "para":
-            break
-        abstract_parts.append(block[1])
+        if block[0] == "heading":
+            in_abstract = False
+        if in_abstract and block[0] == "para":
+            abstract.append(block[1])
 
     document = Document()
     build_styles(document)
-    add_cover(document, title, "".join(abstract_parts))
-    document.add_page_break()
+    add_cover(document, title)
+    add_abstract_page(document, abstract)
     add_toc_page(document)
-    document.add_page_break()
 
-    skip_abstract = len(abstract_parts)
-    seen_title = False
-    for block in blocks:
+    figure_count = 0
+    table_count = 0
+    # 正文从「摘要」之后的第一条标题开始，摘要那一节已经在封面后面单独成页。
+    body = [block for block in blocks if block[0] != "title"]
+    index = 0
+    while index < len(body) and not (body[index][0] == "heading" and body[index][2] == "摘要"):
+        index += 1
+    index += 1
+    while index < len(body) and body[index][0] == "para":
+        index += 1  # 跳过摘要的正文段落
+
+    first_heading = True
+    while index < len(body):
+        block = body[index]
         kind = block[0]
-        if kind == "title":
-            seen_title = True
-            continue
-        if not seen_title:
-            continue
-        if kind == "para" and skip_abstract > 0:
-            skip_abstract -= 1
-            continue
         if kind == "heading":
-            add_heading(document, block[2], block[1])
+            add_heading(document, block[2], block[1], page_break=first_heading)
+            first_heading = False
         elif kind == "para":
             add_runs(document.add_paragraph(), block[1])
+        elif kind == "table_caption":
+            # 表题属于后面那张表：用「下一张表」的编号，等表渲染时再计数。
+            add_caption(document, f"表 {table_count + 1}", block[1])
         elif kind == "table":
+            table_count += 1
             add_table(document, block[1])
         elif kind == "list":
-            for style, text in block[1]:
-                paragraph = document.add_paragraph(style="List Bullet" if style == "bullet" else "List Number")
-                add_runs(paragraph, text)
+            add_list(document, block[1])
         elif kind == "code":
             add_code_block(document, block[1])
         elif kind == "image":
-            add_image(document, block[1], REPORT.parent / block[2])
+            figure_count += 1
+            add_image(document, figure_count, block[1], REPORT.parent / block[2])
+        index += 1
 
     document.save(OUTPUT)
-    print(f"  {OUTPUT}  {OUTPUT.stat().st_size / 1024:.0f} KB")
+    print(f"  {OUTPUT}  {OUTPUT.stat().st_size / 1024:.0f} KB，{figure_count} 张图，{table_count} 张表")
 
 
 if __name__ == "__main__":

@@ -11,11 +11,11 @@
 | 1 | SFT 能否提升多步任务完成能力？ | 电商售后场景 150 道题（5 类任务 × 3 档难度） |
 | 2 | 困难负样本能否减少错误调用和过度调用？ | DPO 用「看起来合理但错」的负样本，对照组用随机负样本 |
 | 3 | DPO 能否进一步改善决策质量？ | 换一批训练时没见过的用户说法再测一遍 |
-| 4 | 这些提升能否迁移到没见过的任务？ | 留出一类任务不训练；零样本评测第二个场景（酒店预订），工具名、参数字段、业务规则全都不同 |
+| 4 | 这些提升能否迁移到没见过的任务？ | 留出一类任务不训练；零样本评测第二个场景（酒店预订），工具名和参数字段大部分不同、业务规则完全不同 |
 
 ## 主要结果
 
-任务完成率，括号里是策略违规率（越高越糟）：
+结构化执行约束通过率，括号里是策略违规率（越高越糟）。这个指标检查工具调用、终态和流程是否正确，**不检查最终回复的语义**，所以它不是「客服回答正确率」。
 
 | 模型 | 电商（见过的说法） | 电商（没见过的说法） | 酒店（零样本迁移） |
 |---|---|---|---|
@@ -34,9 +34,9 @@
 ## 四条结论
 
 1. **SFT 效果显著。** 2B 从 54.0% 提到 96.7%，0.8B 从 34.0% 提到 100.0%。0.8B 在这个场景里已经饱和，说明任务难度对 0.8B 不够——这也是后来引入「没见过的说法」和第二个场景的原因。
-2. **困难负样本比随机负样本更有效。** 2B 上 SFT 剩下的 5 个失败被困难负样本全部修掉（96.7% → 100%，都在信息缺失类任务上），随机负样本只到 96.7%。困难负样本也更吃超参：学习率 1e-5 时它直接塌缩（23.3%，模型输出 112 个格式错误的工具调用），随机负样本只是变差（89.3%）。
-3. **DPO 改善的是决策质量，不是分数。** 换成没见过的说法，SFT 掉 12.7 个点，DPO 困难负样本只掉 6.0 个点。掉分几乎全部来自同一个行为——「该问不问」：信息缺失类任务从 83.3% 掉到 23.3%，模型把「缺订单号的请求」当成政策问题，直接背一段政策模板，既不追问也不调工具。它是模型最难稳住的行为，后面换场景、混数据，最先坏掉的也是它。
-4. **通用行为能迁移，业务规则不能。** 只在电商上训练的模型到酒店场景，工具名和参数名迁移得很干净—— 每次评测的两百多次调用里没有一次 `UNKNOWN_TOOL` 或 `INVALID_ARGUMENT`。但它按电商的习惯办事：2B 的策略违规率从 0.7% 涨到 38.7%，最典型的是「没先查能否取消就直接取消」和「给还没入住的预订退款」。混入 30 道酒店题（占训练数据 6%）能把违规率清零、酒店完成率提到 95.3%；加到 60 道反而两个场景一起变差。
+2. **困难负样本改善的是信息缺失类任务的完成，不是过度调用。** SFT 之后无关调用率已经是 0，没有可改进的空间。证据在信息缺失类任务上：见过的话术 83.3% → 100%（只差 5 道题，p = 0.0625，不显著），没见过的说法 23.3% → 73.3%（p = 0.0001，显著）。困难负样本也更吃超参：学习率 1e-5 时它直接塌缩（23.3%，模型输出 112 个格式错误的工具调用），随机负样本只是变差（89.3%）。
+3. **DPO 的增益在没见过的说法上更明显。** 换成没见过的说法，SFT 掉 12.7 个点，DPO 困难负样本只掉 6.0 个点。掉分几乎全部来自同一个行为——「该问不问」：信息缺失类任务从 83.3% 掉到 23.3%，模型把「缺订单号的请求」当成政策问题，直接背一段政策模板，既不追问也不调工具。它是模型最难稳住的行为，后面换场景、混数据，最先坏掉的也是它。
+4. **提升能迁移，但只迁移一部分行为。** 只在电商上训练的模型到酒店场景，工具接口的使用和「失败后重试」迁移过去了（异常恢复 0% → 23.3%），提问行为和业务规则没有：2B 的策略违规率从 0.7% 涨到 38.7%，信息缺失类从 33.3% 掉到 3.3%。混入 30 道酒店题（30/480）能把违规率清零、酒店完成率提到 95.3%；加到 60 道反而两个场景一起变差——这是 2B 单次实验的观察。
 
 ![混入酒店题的剂量反应](docs/figures/mixing_dose.png)
 
@@ -56,11 +56,14 @@
 
 本地开发只需要 `pip install -r requirements.txt`（pydantic、pytest），训练和推理需要 `pip install -r requirements-model.txt`（torch、transformers、peft）。训练要在 GPU 上跑。
 
+**先看 [docs/RUNS.md](docs/RUNS.md)**：它列出 `reports/` 里每个运行名对应的 checkpoint、数据和超参。报告里的头条数字来自 `sft_v3`、`dpo_hard_v2`、`dpo_random_v2`，不是目录名最像的 `sft` 和 `dpo_hard`——那两个是早期的 run（`dpo_hard` 是学习率 1e-5 塌缩的那次，23.3%）。
+
 ```bash
 MODEL=/path/to/Qwen3.5-2B          # 模型从 ModelScope 下载：Qwen/Qwen3.5-2B
 
-# 1. 构建训练数据：SFT 450 条 + 两份 DPO 偏好对
-python -m datagen.build --per-combo 30 --out data
+# 1. 训练数据。仓库里的 data/sft_train.jsonl 就是训练现有 checkpoint 用的那一份，直接用。
+#    用当前代码重建会得到另一份（标准答案的政策回答改过，见报告 5.4），数字不保证对得上：
+#    python -m datagen.build --per-combo 30 --out data
 
 # 2. SFT
 python train/sft.py --model-path $MODEL --output checkpoints/sft
@@ -70,9 +73,9 @@ python train/dpo.py --model-path $MODEL --sft-adapter checkpoints/sft/epoch3 \
   --data data/dpo_hard_train.jsonl --output checkpoints/dpo_hard \
   --learning-rate 5e-7 --save-every 50
 
-# 4. 评测：三种口径
+# 4. 评测：三种口径。--out 用 RUNS.md 里的运行名，指标文件里会记下 adapter 路径
 python scripts/run_baseline.py --model-path $MODEL --adapter checkpoints/sft/epoch3 \
-  --device cuda --dtype bfloat16 --out reports/sft
+  --device cuda --dtype bfloat16 --out reports/sft_v3
 python scripts/run_baseline.py --model-path $MODEL --adapter checkpoints/sft/epoch3 \
   --device cuda --dtype bfloat16 --split eval_unseen --out reports/sft_unseen
 python scripts/run_baseline.py --model-path $MODEL --adapter checkpoints/sft/epoch3 \
@@ -84,8 +87,9 @@ python -m datagen.build --per-combo 30 --hotel-per-combo 2 \
 python train/sft.py --model-path $MODEL --data data/mix30/sft_mixed_train.jsonl \
   --output checkpoints/sft_mix30
 
-# 6. 重新生成报告里的三张图
+# 6. 重新生成报告里的三张图和 Word 版报告
 python scripts/make_figures.py
+python scripts/make_report_docx.py
 ```
 
 `reports/` 里是每次评测的指标（进版本库）和完整轨迹（每份几 MB，不进版本库）。
@@ -101,18 +105,18 @@ python scripts/make_figures.py
 | `datagen/` | 训练数据构建：SFT 轨迹 + 8 类困难负样本 / 随机负样本 |
 | `train/` | LoRA SFT、DPO、数据加载与标签掩码 |
 | `model/` | Qwen3.5 适配器和工具调用解析 |
-| `scripts/` | 评测入口、画图脚本 |
-| `tests/` | 237 个测试 |
+| `scripts/` | 评测入口、画图脚本、Word 报告生成脚本 |
+| `tests/` | 242 个测试 |
 | `reports/` | 每次评测的指标和轨迹 |
-| `docs/` | 实验报告和图表 |
+| `docs/` | 实验报告、图表、简历描述、运行名对照表 |
 
 ## 测试
 
 ```bash
-python -m pytest        # 237 个测试，约 12 秒
+python -m pytest        # 242 个测试，十几秒到四十秒（取决于机器）
 ```
 
-训练相关的两个测试文件（`test_train_dataset.py`、`test_train_dpo.py`）依赖 torch 和 peft，没装时会被自动跳过，其余 220 个测试只需要 pydantic 和 pytest。
+训练相关的两个测试文件（`test_train_dataset.py`、`test_train_dpo.py`）共 17 个测试依赖 torch 和 peft，没装时会被自动跳过，其余 225 个只需要 pydantic 和 pytest。
 
 本机如果 torch 和 numpy 抢 OpenMP 运行库（报 `OMP: Error #15`），命令前面加 `KMP_DUPLICATE_LIB_OK=TRUE`——这是环境问题，和项目代码无关。
 
@@ -125,4 +129,6 @@ python -m pytest        # 237 个测试，约 12 秒
 
 - 每个配置只跑了一次。GPU 上的训练和贪心解码都有细微的非确定性，同一配置重跑会有几个点的波动（实测 0.8B 混合数据某一档两次运行相差 8.7 个点）。趋势可信，单个数字不要过度解读。
 - 评测集只有 150 道题，0.8B 在电商场景已经饱和，区分度靠「没见过的说法」和酒店场景补上。
-- 酒店场景只做了零样本迁移和混入少量数据的修复实验，没有做「只在酒店上训练」的对照，所以「6% 的数据就够」这个结论只在 2B 上成立，0.8B 上混入数据的代价出现得更早。
+- 酒店场景只做了零样本迁移和混入少量数据的修复实验，没有做「只在酒店上训练」的对照，所以「30 道酒店题就够」这个结论只在 2B 的单次实验里成立，0.8B 上混入数据的代价出现得更早。
+- 指标不检查最终回复的语义，所以「任务完成率」衡量的是结构化执行约束，不是客服回答的正确性。
+- 没有外部基准。全部结论都建立在自己设计、自己生成、自己评测的题目上，「提升不是过拟合到自建环境」这个问题目前无法回答。

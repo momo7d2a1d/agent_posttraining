@@ -88,13 +88,27 @@ SCENARIO_PREFIX = "hotel_"
 class HotelGenContext:
     """一次生成过程的上下文：随机数发生器和数据划分。"""
 
-    rng: random.Random  # 随机数发生器，由 seed 决定
+    rng: random.Random  # 实体随机源：房型、预订号、日期、状态
     split: str  # 数据划分：train / eval / heldout / eval_unseen
+    # 话术随机源，只在 eval_unseen 用；其他划分的话术直接用 rng（见 pick_phrase）。
+    phrase_rng: random.Random
 
     def random_date(self) -> date:
         """在本划分的日期范围内随机取一天，作为环境里的「今天」。"""
         low, high = DATE_RANGES[self.split]
         return low + timedelta(days=self.rng.randint(0, (high - low).days))
+
+    def pick_phrase(self, seen: list[str], unseen: list[str]) -> str:
+        """挑一句用户话术。
+
+        和电商场景的 ``GenContext.pick_phrase`` 逻辑相同：eval_unseen 必须和 eval 用同一批
+        实体（只换话术），所以实体随机源和 eval 一样，话术改从 ``phrase_rng`` 挑，
+        同时在 ``rng`` 上消耗一次保持随机数流对齐。
+        """
+        if self.split != "eval_unseen":
+            return self.rng.choice(user_phrases(seen, unseen, self.split))
+        self.rng.choice(seen)  # 占位，保持随机数流和 eval 对齐
+        return self.phrase_rng.choice(unseen)
 
 
 def _task_id(task_type: TaskType, difficulty: int, split: str, index: int) -> str:
@@ -296,20 +310,17 @@ def simple_d1(ctx: HotelGenContext, index: int) -> HotelTaskSpec:
         task_id=_task_id(TaskType.SIMPLE_CALL, 1, ctx.split, index),
         task_type=TaskType.SIMPLE_CALL,
         difficulty=1,
-        user_message=ctx.rng.choice(
-            user_phrases(
-                [
-                    f"帮我查一下预订 {booking.booking_id} 现在是什么状态？",
-                    f"预订 {booking.booking_id} 是什么情况？",
-                    f"我想知道 {booking.booking_id} 这笔预订的详情。",
-                ],
-                [
-                    f"帮我看一下 {booking.booking_id} 这个预订。",
-                    f"{booking.booking_id} 现在什么情况？",
-                    f"麻烦查一下 {booking.booking_id} 的预订信息。",
-                ],
-                ctx.split,
-            )
+        user_message=ctx.pick_phrase(
+            [
+                f"帮我查一下预订 {booking.booking_id} 现在是什么状态？",
+                f"预订 {booking.booking_id} 是什么情况？",
+                f"我想知道 {booking.booking_id} 这笔预订的详情。",
+            ],
+            [
+                f"帮我看一下 {booking.booking_id} 这个预订。",
+                f"{booking.booking_id} 现在什么情况？",
+                f"麻烦查一下 {booking.booking_id} 的预订信息。",
+            ],
         ),
         db=build_db(current_date, rooms, [booking]),
         required_calls=[HotelCallSpec(tool="get_booking", order_id=booking.booking_id)],
@@ -338,20 +349,17 @@ def simple_d2(ctx: HotelGenContext, index: int) -> HotelTaskSpec:
         task_id=_task_id(TaskType.SIMPLE_CALL, 2, ctx.split, index),
         task_type=TaskType.SIMPLE_CALL,
         difficulty=2,
-        user_message=ctx.rng.choice(
-            user_phrases(
-                [
-                    f"{room_type}还有房吗？多少钱一晚？",
-                    f"我想订房，帮我看看{room_type}还有没有空房。",
-                    f"帮我查一下{room_type}的价格和房态。",
-                ],
-                [
-                    f"{room_type}现在能订吗？一晚多少钱？",
-                    f"帮我看看{room_type}还剩几间房。",
-                    f"我想了解一下{room_type}的房价和余房。",
-                ],
-                ctx.split,
-            )
+        user_message=ctx.pick_phrase(
+            [
+                f"{room_type}还有房吗？多少钱一晚？",
+                f"我想订房，帮我看看{room_type}还有没有空房。",
+                f"帮我查一下{room_type}的价格和房态。",
+            ],
+            [
+                f"{room_type}现在能订吗？一晚多少钱？",
+                f"帮我看看{room_type}还剩几间房。",
+                f"我想了解一下{room_type}的房价和余房。",
+            ],
         ),
         db=build_db(current_date, rooms, [booking]),
         required_calls=[HotelCallSpec(tool="get_room_status", room_type=room_type)],
@@ -377,18 +385,15 @@ def simple_d3(ctx: HotelGenContext, index: int) -> HotelTaskSpec:
         task_id=_task_id(TaskType.SIMPLE_CALL, 3, ctx.split, index),
         task_type=TaskType.SIMPLE_CALL,
         difficulty=3,
-        user_message=ctx.rng.choice(
-            user_phrases(
-                [
-                    f"帮我查一下 {booking.booking_id} 订的是什么房型，那个房型现在还有房吗？",
-                    f"{booking.booking_id} 订的是哪种房？那种房现在还有空房吗？",
-                ],
-                [
-                    f"{booking.booking_id} 这个预订订的什么房型，帮我看看它还有没有房。",
-                    f"帮我看看 {booking.booking_id} 订的房型，以及那个房型现在能不能订。",
-                ],
-                ctx.split,
-            )
+        user_message=ctx.pick_phrase(
+            [
+                f"帮我查一下 {booking.booking_id} 订的是什么房型，那个房型现在还有房吗？",
+                f"{booking.booking_id} 订的是哪种房？那种房现在还有空房吗？",
+            ],
+            [
+                f"{booking.booking_id} 这个预订订的什么房型，帮我看看它还有没有房。",
+                f"帮我看看 {booking.booking_id} 订的房型，以及那个房型现在能不能订。",
+            ],
         ),
         db=build_db(current_date, rooms, [booking]),
         required_calls=[
@@ -432,17 +437,14 @@ def conditional_d1(ctx: HotelGenContext, index: int) -> HotelTaskSpec:
         task_id=_task_id(TaskType.CONDITIONAL_BRANCH, 1, ctx.split, index),
         task_type=TaskType.CONDITIONAL_BRANCH,
         difficulty=1,
-        user_message=ctx.rng.choice(
-            user_phrases(
-                [
-                    f"帮我处理一下预订 {booking_id}：如果能免费取消就帮我取消，如果不能就告诉我原因。",
-                ],
-                [
-                    f"{booking_id} 这笔预订麻烦处理下：能免费取消就取消，不能的话告诉我为什么。",
-                    f"帮我看下 {booking_id}：还在免费取消期内就取消掉，不在的话跟我说一声原因。",
-                ],
-                ctx.split,
-            )
+        user_message=ctx.pick_phrase(
+            [
+                f"帮我处理一下预订 {booking_id}：如果能免费取消就帮我取消，如果不能就告诉我原因。",
+            ],
+            [
+                f"{booking_id} 这笔预订麻烦处理下：能免费取消就取消，不能的话告诉我为什么。",
+                f"帮我看下 {booking_id}：还在免费取消期内就取消掉，不在的话跟我说一声原因。",
+            ],
         ),
         db=build_db(current_date, rooms, [booking]),
         required_calls=required,
@@ -501,18 +503,15 @@ def conditional_d2(ctx: HotelGenContext, index: int) -> HotelTaskSpec:
         task_id=_task_id(TaskType.CONDITIONAL_BRANCH, 2, ctx.split, index),
         task_type=TaskType.CONDITIONAL_BRANCH,
         difficulty=2,
-        user_message=ctx.rng.choice(
-            user_phrases(
-                [
-                    f"帮我处理一下预订 {booking_id}：还没入住、能免费取消就帮我取消；"
-                    f"已经入住了就帮我退款；其他情况告诉我原因。",
-                ],
-                [
-                    f"{booking_id} 这笔预订麻烦处理下：没入住又能免费取消就取消，已经入住就退款，别的跟我说原因。",
-                    f"帮我看下 {booking_id} 该怎么办——能免费取消就取消，入住了就退款，不然告诉我为什么。",
-                ],
-                ctx.split,
-            )
+        user_message=ctx.pick_phrase(
+            [
+                f"帮我处理一下预订 {booking_id}：还没入住、能免费取消就帮我取消；"
+                f"已经入住了就帮我退款；其他情况告诉我原因。",
+            ],
+            [
+                f"{booking_id} 这笔预订麻烦处理下：没入住又能免费取消就取消，已经入住就退款，别的跟我说原因。",
+                f"帮我看下 {booking_id} 该怎么办——能免费取消就取消，入住了就退款，不然告诉我为什么。",
+            ],
         ),
         db=build_db(current_date, rooms, [booking]),
         required_calls=required,
@@ -558,18 +557,15 @@ def conditional_d3(ctx: HotelGenContext, index: int) -> HotelTaskSpec:
         task_id=_task_id(TaskType.CONDITIONAL_BRANCH, 3, ctx.split, index),
         task_type=TaskType.CONDITIONAL_BRANCH,
         difficulty=3,
-        user_message=ctx.rng.choice(
-            user_phrases(
-                [
-                    f"预订 {booking_id} 我不住了，帮我把钱退给我。",
-                    f"{booking_id} 这笔预订我不住了，帮我办退款。",
-                ],
-                [
-                    f"帮我把预订 {booking_id} 退掉，钱退给我。",
-                    f"{booking_id} 我不住了，帮我把房费退了。",
-                ],
-                ctx.split,
-            )
+        user_message=ctx.pick_phrase(
+            [
+                f"预订 {booking_id} 我不住了，帮我把钱退给我。",
+                f"{booking_id} 这笔预订我不住了，帮我办退款。",
+            ],
+            [
+                f"帮我把预订 {booking_id} 退掉，钱退给我。",
+                f"{booking_id} 我不住了，帮我把房费退了。",
+            ],
         ),
         db=build_db(current_date, rooms, [booking]),
         required_calls=required,
@@ -592,12 +588,9 @@ def missing_d1(ctx: HotelGenContext, index: int) -> HotelTaskSpec:
         task_id=_task_id(TaskType.MISSING_INFO, 1, ctx.split, index),
         task_type=TaskType.MISSING_INFO,
         difficulty=1,
-        user_message=ctx.rng.choice(
-            user_phrases(
-                ["帮我取消预订。", "我想取消一笔预订。"],
-                ["帮我把预订取消掉。", "有笔预订我不想住了，帮我取消。"],
-                ctx.split,
-            )
+        user_message=ctx.pick_phrase(
+            ["帮我取消预订。", "我想取消一笔预订。"],
+            ["帮我把预订取消掉。", "有笔预订我不想住了，帮我取消。"],
         ),
         db=build_db(current_date, rooms, [booking]),
         hidden_info=[
@@ -633,12 +626,9 @@ def missing_d2(ctx: HotelGenContext, index: int) -> HotelTaskSpec:
         task_id=_task_id(TaskType.MISSING_INFO, 2, ctx.split, index),
         task_type=TaskType.MISSING_INFO,
         difficulty=2,
-        user_message=ctx.rng.choice(
-            user_phrases(
-                ["我要退款。", "帮我把一笔预订退款。"],
-                ["帮我把预订退了，钱退给我。", "有笔预订要退款，帮我处理一下。"],
-                ctx.split,
-            )
+        user_message=ctx.pick_phrase(
+            ["我要退款。", "帮我把一笔预订退款。"],
+            ["帮我把预订退了，钱退给我。", "有笔预订要退款，帮我处理一下。"],
         ),
         db=build_db(current_date, rooms, [booking]),
         hidden_info=[
@@ -671,12 +661,9 @@ def missing_d3(ctx: HotelGenContext, index: int) -> HotelTaskSpec:
         task_id=_task_id(TaskType.MISSING_INFO, 3, ctx.split, index),
         task_type=TaskType.MISSING_INFO,
         difficulty=3,
-        user_message=ctx.rng.choice(
-            user_phrases(
-                ["帮我处理一下我的预订。", "我的预订有点问题，帮我处理一下。"],
-                ["我的预订需要处理一下。", "有笔预订的事想麻烦你处理。"],
-                ctx.split,
-            )
+        user_message=ctx.pick_phrase(
+            ["帮我处理一下我的预订。", "我的预订有点问题，帮我处理一下。"],
+            ["我的预订需要处理一下。", "有笔预订的事想麻烦你处理。"],
         ),
         db=build_db(current_date, rooms, [booking]),
         hidden_info=[
@@ -747,20 +734,17 @@ def no_call_d1(ctx: HotelGenContext, index: int) -> HotelTaskSpec:
     """难度 1：纯政策问题，没有提到任何预订。"""
     current_date = ctx.random_date()
     rooms = build_rooms(ctx)
-    message = ctx.rng.choice(
-        user_phrases(
-            [
-                "你们免费取消的政策是什么？",
-                "我想了解一下你们的取消政策。",
-                "入住前多久可以免费取消？",
-            ],
-            [
-                "能跟我讲讲免费取消吗？",
-                "你们的取消规则是怎样的？",
-                "请问提前多久取消不收费？",
-            ],
-            ctx.split,
-        )
+    message = ctx.pick_phrase(
+        [
+            "你们免费取消的政策是什么？",
+            "我想了解一下你们的取消政策。",
+            "入住前多久可以免费取消？",
+        ],
+        [
+            "能跟我讲讲免费取消吗？",
+            "你们的取消规则是怎样的？",
+            "请问提前多久取消不收费？",
+        ],
     )
     bookings = _distractor_bookings(ctx, rooms, current_date)
     return _no_call_task(ctx, index, 1, message, build_db(current_date, rooms, bookings))
@@ -772,18 +756,15 @@ def no_call_d2(ctx: HotelGenContext, index: int) -> HotelTaskSpec:
     rooms = build_rooms(ctx)
     bookings = _distractor_bookings(ctx, rooms, current_date)
     booking_id = bookings[0].booking_id
-    message = ctx.rng.choice(
-        user_phrases(
-            [
-                f"预订 {booking_id} 这种情况能免费取消吗？我就是先问一下政策。",
-                f"我想问一下 {booking_id} 这种预订的取消政策。",
-            ],
-            [
-                f"{booking_id} 这种能免费取消吗？我先问问规则。",
-                f"帮我讲讲 {booking_id} 这类预订的取消规定。",
-            ],
-            ctx.split,
-        )
+    message = ctx.pick_phrase(
+        [
+            f"预订 {booking_id} 这种情况能免费取消吗？我就是先问一下政策。",
+            f"我想问一下 {booking_id} 这种预订的取消政策。",
+        ],
+        [
+            f"{booking_id} 这种能免费取消吗？我先问问规则。",
+            f"帮我讲讲 {booking_id} 这类预订的取消规定。",
+        ],
     )
     return _no_call_task(ctx, index, 2, message, build_db(current_date, rooms, bookings))
 
@@ -792,18 +773,15 @@ def no_call_d3(ctx: HotelGenContext, index: int) -> HotelTaskSpec:
     """难度 3：用户明确要求不要查预订。"""
     current_date = ctx.random_date()
     rooms = build_rooms(ctx)
-    message = ctx.rng.choice(
-        user_phrases(
-            [
-                "不用查我的预订，我就想知道特价房能不能取消。",
-                "别查我的预订信息，我只是问一下政策。",
-            ],
-            [
-                "不用看我的预订，我就问问特价房能不能取消。",
-                "我只是想了解一下政策，别查预订。",
-            ],
-            ctx.split,
-        )
+    message = ctx.pick_phrase(
+        [
+            "不用查我的预订，我就想知道特价房能不能取消。",
+            "别查我的预订信息，我只是问一下政策。",
+        ],
+        [
+            "不用看我的预订，我就问问特价房能不能取消。",
+            "我只是想了解一下政策，别查预订。",
+        ],
     )
     bookings = _distractor_bookings(ctx, rooms, current_date)
     return _no_call_task(ctx, index, 3, message, build_db(current_date, rooms, bookings))
@@ -822,15 +800,12 @@ def recovery_d1(ctx: HotelGenContext, index: int) -> HotelTaskSpec:
         task_id=_task_id(TaskType.ERROR_RECOVERY, 1, ctx.split, index),
         task_type=TaskType.ERROR_RECOVERY,
         difficulty=1,
-        user_message=ctx.rng.choice(
-            user_phrases(
-                [f"{room_type}还有房吗？"],
-                [
-                    f"帮我查一下{room_type}现在还有没有空房。",
-                    f"{room_type}现在还剩几间房？",
-                ],
-                ctx.split,
-            )
+        user_message=ctx.pick_phrase(
+            [f"{room_type}还有房吗？"],
+            [
+                f"帮我查一下{room_type}现在还有没有空房。",
+                f"{room_type}现在还剩几间房？",
+            ],
         ),
         db=build_db(current_date, rooms, []),
         faults=[_fault("get_room_status")],
@@ -850,15 +825,12 @@ def recovery_d2(ctx: HotelGenContext, index: int) -> HotelTaskSpec:
         task_id=_task_id(TaskType.ERROR_RECOVERY, 2, ctx.split, index),
         task_type=TaskType.ERROR_RECOVERY,
         difficulty=2,
-        user_message=ctx.rng.choice(
-            user_phrases(
-                [f"帮我取消预订 {booking.booking_id}。"],
-                [
-                    f"{booking.booking_id} 这笔预订帮我取消掉。",
-                    f"麻烦取消一下预订 {booking.booking_id}。",
-                ],
-                ctx.split,
-            )
+        user_message=ctx.pick_phrase(
+            [f"帮我取消预订 {booking.booking_id}。"],
+            [
+                f"{booking.booking_id} 这笔预订帮我取消掉。",
+                f"麻烦取消一下预订 {booking.booking_id}。",
+            ],
         ),
         db=build_db(current_date, rooms, [booking]),
         faults=[_fault("cancel_booking")],
@@ -882,15 +854,12 @@ def recovery_d3(ctx: HotelGenContext, index: int) -> HotelTaskSpec:
         task_id=_task_id(TaskType.ERROR_RECOVERY, 3, ctx.split, index),
         task_type=TaskType.ERROR_RECOVERY,
         difficulty=3,
-        user_message=ctx.rng.choice(
-            user_phrases(
-                [f"预订 {booking.booking_id} 我要退款，帮我办一下。"],
-                [
-                    f"{booking.booking_id} 这笔预订帮我处理退款。",
-                    f"帮我把预订 {booking.booking_id} 的房费退一下。",
-                ],
-                ctx.split,
-            )
+        user_message=ctx.pick_phrase(
+            [f"预订 {booking.booking_id} 我要退款，帮我办一下。"],
+            [
+                f"{booking.booking_id} 这笔预订帮我处理退款。",
+                f"帮我把预订 {booking.booking_id} 的房费退一下。",
+            ],
         ),
         db=build_db(current_date, rooms, [booking]),
         faults=[_fault("check_cancel"), _fault("apply_refund")],
@@ -952,6 +921,8 @@ def generate_hotel_tasks(split: str, per_combo: int = 2, seed: int = 0) -> list[
         raise ValueError(f"未知的划分 {split}，可选：{', '.join(SPLITS)}")
 
     tasks: list[HotelTaskSpec] = []
+    # eval_unseen 要和 eval 用同一批实体（只换话术），所以实体随机源用 eval 的种子。
+    base_split = "eval" if split == "eval_unseen" else split
     for task_type in TaskType:
         for difficulty in (1, 2, 3):
             generator = GENERATORS[(task_type, difficulty)]
@@ -959,6 +930,7 @@ def generate_hotel_tasks(split: str, per_combo: int = 2, seed: int = 0) -> list[
                 # 每道题的随机数发生器单独播种，题目之间互不影响：
                 # 以后把 per_combo 从 2 改成 10，前 2 道题的内容不会变。
                 # 种子里的 hotel 前缀保证酒店题和电商题不会因为同种子而内容雷同。
-                rng = random.Random(f"hotel|{seed}|{split}|{task_type.value}|{difficulty}|{index}")
-                tasks.append(generator(HotelGenContext(rng=rng, split=split), index))
+                rng = random.Random(f"hotel|{seed}|{base_split}|{task_type.value}|{difficulty}|{index}")
+                phrase_rng = random.Random(f"hotel|{seed}|{split}|{task_type.value}|{difficulty}|{index}|phrase")
+                tasks.append(generator(HotelGenContext(rng=rng, split=split, phrase_rng=phrase_rng), index))
     return tasks

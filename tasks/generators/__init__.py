@@ -55,12 +55,15 @@ def generate_tasks(split: str, per_combo: int = 2, seed: int = 0) -> list[TaskSp
         raise ValueError(f"未知的划分 {split}，可选：{', '.join(SPLITS)}")
 
     tasks: list[TaskSpec] = []
+    # eval_unseen 要和 eval 用同一批实体（只换话术），所以实体随机源用 eval 的种子。
+    base_split = "eval" if split == "eval_unseen" else split
     for task_type in TaskType:
         for difficulty in (1, 2, 3):
             generator = GENERATORS[(task_type, difficulty)]
             for index in range(per_combo):
                 # 每道题的随机数发生器单独播种，这样题目之间互不影响，
                 # 以后把 per_combo 从 2 改成 10，前 2 道题的内容不会变。
-                rng = random.Random(f"{seed}|{split}|{task_type.value}|{difficulty}|{index}")
-                tasks.append(generator(GenContext(rng=rng, split=split), index))
+                rng = random.Random(f"{seed}|{base_split}|{task_type.value}|{difficulty}|{index}")
+                phrase_rng = random.Random(f"{seed}|{split}|{task_type.value}|{difficulty}|{index}|phrase")
+                tasks.append(generator(GenContext(rng=rng, split=split, phrase_rng=phrase_rng), index))
     return tasks

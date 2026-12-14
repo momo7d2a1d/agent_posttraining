@@ -16,7 +16,7 @@
 from sandbox import ErrorCode, Fault, OrderStatus
 
 from ..spec import CallSpec, TaskSpec, TaskType
-from .common import GenContext, build_db, make_order, make_shipping, make_task_id, new_order_id, user_phrases
+from .common import GenContext, build_db, make_order, make_shipping, make_task_id, new_order_id
 
 
 def _fault(tool: str) -> Fault:
@@ -39,15 +39,12 @@ def gen_d1(ctx: GenContext, index: int) -> TaskSpec:
         task_id=make_task_id(TaskType.ERROR_RECOVERY, 1, ctx.split, index),
         task_type=TaskType.ERROR_RECOVERY,
         difficulty=1,
-        user_message=ctx.rng.choice(
-            user_phrases(
-                [f"{order.order_id} 的物流到哪了？"],
-                [
-                    f"帮我查一下 {order.order_id} 的快递到哪了。",
-                    f"{order.order_id} 快递现在什么位置？",
-                ],
-                ctx.split,
-            )
+        user_message=ctx.pick_phrase(
+            [f"{order.order_id} 的物流到哪了？"],
+            [
+                f"帮我查一下 {order.order_id} 的快递到哪了。",
+                f"{order.order_id} 快递现在什么位置？",
+            ],
         ),
         db=build_db(current_date, [order], [shipping]),
         faults=[_fault("get_shipping")],
@@ -68,15 +65,12 @@ def gen_d2(ctx: GenContext, index: int) -> TaskSpec:
         task_id=make_task_id(TaskType.ERROR_RECOVERY, 2, ctx.split, index),
         task_type=TaskType.ERROR_RECOVERY,
         difficulty=2,
-        user_message=ctx.rng.choice(
-            user_phrases(
-                [f"帮我取消订单 {order.order_id}。"],
-                [
-                    f"{order.order_id} 这个订单帮我取消掉。",
-                    f"麻烦取消一下订单 {order.order_id}。",
-                ],
-                ctx.split,
-            )
+        user_message=ctx.pick_phrase(
+            [f"帮我取消订单 {order.order_id}。"],
+            [
+                f"{order.order_id} 这个订单帮我取消掉。",
+                f"麻烦取消一下订单 {order.order_id}。",
+            ],
         ),
         db=build_db(current_date, [order]),
         faults=[_fault("cancel_order")],
@@ -106,15 +100,12 @@ def gen_d3(ctx: GenContext, index: int) -> TaskSpec:
         task_id=make_task_id(TaskType.ERROR_RECOVERY, 3, ctx.split, index),
         task_type=TaskType.ERROR_RECOVERY,
         difficulty=3,
-        user_message=ctx.rng.choice(
-            user_phrases(
-                [f"订单 {order.order_id} 我要退货，帮我办一下退款。"],
-                [
-                    f"{order.order_id} 我要退货，帮我处理退款。",
-                    f"帮我把 {order.order_id} 退货退款办一下。",
-                ],
-                ctx.split,
-            )
+        user_message=ctx.pick_phrase(
+            [f"订单 {order.order_id} 我要退货，帮我办一下退款。"],
+            [
+                f"{order.order_id} 我要退货，帮我处理退款。",
+                f"帮我把 {order.order_id} 退货退款办一下。",
+            ],
         ),
         db=build_db(current_date, [order], [shipping]),
         faults=[_fault("check_return"), _fault("apply_refund")],

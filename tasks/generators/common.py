@@ -110,13 +110,35 @@ def user_phrases(seen: list[str], unseen: list[str], split: str) -> list[str]:
 class GenContext:
     """一次生成过程的上下文：随机数发生器和数据划分。"""
 
-    rng: random.Random  # 随机数发生器，由 seed 决定
-    split: str  # 数据划分：train / eval / heldout
+    rng: random.Random  # 实体随机源：商品、订单号、日期、状态
+    split: str  # 数据划分：train / eval / heldout / eval_unseen
+    # 话术随机源，只在 eval_unseen 用；其他划分的话术直接用 rng（见 pick_phrase）。
+    phrase_rng: random.Random
 
     def random_date(self) -> date:
         """在本划分的日期范围内随机取一天，作为环境里的「今天」。"""
         lo, hi = DATE_RANGES[self.split]
         return lo + timedelta(days=self.rng.randint(0, (hi - lo).days))
+
+    def pick_phrase(self, seen: list[str], unseen: list[str]) -> str:
+        """挑一句用户话术。
+
+        eval_unseen 的要求和别的划分不同：它必须和 eval 用**同一批实体**（只换话术），
+        这样两组对比时差异才能归因到话术。所以它的实体随机源和 eval 完全相同，话术改从
+        ``phrase_rng`` 挑；同时在 ``rng`` 上照样消耗一次，否则话术之后还要抽的实体
+        （例如无须调用类任务的诱饵订单）会和 eval 错位。
+
+        Args:
+            seen: 训练和常规评测用的话术。
+            unseen: 只在 eval_unseen 划分用的话术。
+
+        Returns:
+            挑出来的那句话。
+        """
+        if self.split != "eval_unseen":
+            return self.rng.choice(user_phrases(seen, unseen, self.split))
+        self.rng.choice(seen)  # 占位，保持随机数流和 eval 对齐
+        return self.phrase_rng.choice(unseen)
 
 
 # --- 构造零件 -----------------------------------------------------------------

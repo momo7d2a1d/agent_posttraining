@@ -190,6 +190,16 @@ def test_eval_unseen_shares_entities_with_eval():
     assert ROOM_POOLS["eval_unseen"] is ROOM_POOLS["eval"]
 
 
+def test_eval_unseen_reuses_the_same_entities_as_eval():
+    """eval_unseen 必须和 eval 用同一批预订、房型和日期，只换话术。"""
+    evaluation = generate_hotel_tasks("eval", per_combo=3)
+    unseen = generate_hotel_tasks("eval_unseen", per_combo=3)
+
+    for task_a, task_b in zip(evaluation, unseen):
+        assert task_a.db.model_dump() == task_b.db.model_dump(), task_a.task_id
+        assert task_a.user_message != task_b.user_message, task_a.task_id
+
+
 def test_eval_unseen_phrases_never_appear_in_training():
     """把预订号归一化之后，eval_unseen 的话术不能和训练集的任何一条相同。"""
     def template(message: str) -> str:

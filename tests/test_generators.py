@@ -117,6 +117,22 @@ def test_eval_unseen_shares_entity_ranges_with_eval():
     assert PRODUCT_POOLS["eval_unseen"] is PRODUCT_POOLS["eval"]
 
 
+def test_eval_unseen_reuses_the_same_entities_as_eval():
+    """eval_unseen 必须和 eval 用**同一批**实体，只换话术。
+
+    这是「未见话术」实验成立的前提：两组的订单号、金额、日期、分支构成必须完全相同，
+    掉分才能归因到话术上。早期版本两个划分各自独立抽样（种子串里带了划分名），
+    实体其实不同，归因不成立——这条测试就是为防住那个错误加的。
+    """
+    evaluation = generate_tasks("eval", per_combo=3)
+    unseen = generate_tasks("eval_unseen", per_combo=3)
+    assert len(evaluation) == len(unseen)
+
+    for task_a, task_b in zip(evaluation, unseen):
+        assert task_a.db.model_dump() == task_b.db.model_dump(), task_a.task_id
+        assert task_a.user_message != task_b.user_message, task_a.task_id
+
+
 def test_eval_unseen_has_the_same_structure_as_eval():
     """任务类型和难度分布必须和 eval 一致。"""
     evaluation = generate_tasks("eval", per_combo=2)

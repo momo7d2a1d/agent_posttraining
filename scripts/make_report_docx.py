@@ -13,8 +13,8 @@ python-docx 能完全控制排版，所以用它。
 
 排版约定：
 
-- 封面、摘要、目录各占一页，正文从「1. 引言」开始；
-- 目录是 TOC 域，并在文档设置里打开「打开时更新域」，Word 打开后自动生成条目和页码；
+- 封面、摘要、目录各占一页，正文从第一章开始；
+- 目录是静态的章节列表（章和节两级）——WPS 不认「打开时更新域」，TOC 域会一直显示占位文字；
 - 正文的 ``##`` / ``###`` / ``####`` 对应 Word 的标题 1 / 2 / 3；
 - 表格用 Table Grid 样式，表头加粗加浅蓝底纹，表格上方有「表 N　标题」；
 - 图片按正文宽度（16 厘米）等比缩放、居中，下方是「图 N　图注」；
@@ -200,11 +200,6 @@ def build_styles(document: Document) -> None:
         footer_run.font.size = Pt(9)
         footer_run.font.color.rgb = COLOR_MUTED
 
-    # 让 Word 打开文档时自动更新域，目录的条目和页码才会生成。
-    update = OxmlElement("w:updateFields")
-    update.set(qn("w:val"), "true")
-    document.settings.element.append(update)
-
 
 def add_cover(document: Document, title: str) -> None:
     """封面：主标题、副标题、方法、日期，单独占一页。"""
@@ -214,7 +209,8 @@ def add_cover(document: Document, title: str) -> None:
         main_title, subtitle = title, ""
 
     for text, size, color, space_before in (
-        (main_title, 26, COLOR_CHAPTER, 130),
+        # 26 pt 放不下 18 个字的标题，会把「优化」拆到两行，所以用 22 pt。
+        (main_title, 22, COLOR_CHAPTER, 130),
         (subtitle, 16, COLOR_SECTION, 12),
         (COVER_METHOD, 11, COLOR_MUTED, 48),
         (COVER_DATE, 11, COLOR_MUTED, 12),
@@ -240,8 +236,13 @@ def add_abstract_page(document: Document, paragraphs: list[str]) -> None:
         add_runs(paragraph, text)
 
 
-def add_toc_page(document: Document) -> None:
-    """目录页：标题加 TOC 域，单独占一页。"""
+def add_toc_page(document: Document, entries: list[tuple[int, str]]) -> None:
+    """目录页：静态的章节列表，单独占一页。
+
+    **为什么不用 TOC 域**：Word 打开时会自动更新域，但 WPS 不认「打开时更新域」这个设置，
+    目录会一直显示占位文字。静态列表在哪个软件里都正确，代价是没有页码——
+    需要页码的话，在 WPS 里用「引用 → 目录」重新生成一份。
+    """
     heading = document.add_paragraph()
     heading.alignment = WD_ALIGN_PARAGRAPH.CENTER
     heading.paragraph_format.page_break_before = True
@@ -253,9 +254,15 @@ def add_toc_page(document: Document) -> None:
     run.bold = True
     run.font.color.rgb = COLOR_CHAPTER
 
-    toc = document.add_paragraph()
-    # \o "1-2" 收标题 1 和 2；\h 加超链接；\z 隐藏 Web 视图的页码；\u 用大纲级别。
-    add_field(toc, 'TOC \\o "1-2" \\h \\z \\u', "（目录在 Word 打开时自动生成）")
+    for level, text in entries:
+        paragraph = document.add_paragraph()
+        paragraph.paragraph_format.left_indent = Cm(0.8 * (level - 1))
+        paragraph.paragraph_format.space_after = Pt(4)
+        add_runs(paragraph, text)
+        # 章加粗、节缩进，两级层次一眼能分开。
+        if level == 1:
+            for run in paragraph.runs:
+                run.bold = True
 
 
 def add_table(document: Document, rows: list[list[str]]) -> None:
@@ -414,7 +421,7 @@ def main() -> None:
     """解析报告、写 Word 文档。"""
     blocks = parse_blocks(REPORT.read_text(encoding="utf-8").splitlines())
 
-    title = next((block[1] for block in blocks if block[0] == "title"), "实验报告")
+    title = next((block[1] for block in blocks if block[0] == "title"), "项目报告")
     abstract: list[str] = []
     in_abstract = False
     for block in blocks:
@@ -426,26 +433,31 @@ def main() -> None:
         if in_abstract and block[0] == "para":
             abstract.append(block[1])
 
-    document = Document()
-    build_styles(document)
-    add_cover(document, title)
-    add_abstract_page(document, abstract)
-    add_toc_page(document)
-
-    figure_count = 0
-    table_count = 0
-    # 正文从「摘要」之后的第一条标题开始，摘要那一节已经在封面后面单独成页。
+    # 正文从「摘要」那一节之后开始：跳过标题、摘要标题和摘要的段落。
     body = [block for block in blocks if block[0] != "title"]
     index = 0
     while index < len(body) and not (body[index][0] == "heading" and body[index][2] == "摘要"):
         index += 1
     index += 1
     while index < len(body) and body[index][0] == "para":
-        index += 1  # 跳过摘要的正文段落
+        index += 1
+    body = body[index:]
 
+    # 目录收章和节两级（### 往下的太细，不进目录）。
+    entries = [(1, "摘要")] + [
+        (block[1], block[2]) for block in body if block[0] == "heading" and block[1] <= 2
+    ]
+
+    document = Document()
+    build_styles(document)
+    add_cover(document, title)
+    add_abstract_page(document, abstract)
+    add_toc_page(document, entries)
+
+    figure_count = 0
+    table_count = 0
     first_heading = True
-    while index < len(body):
-        block = body[index]
+    for block in body:
         kind = block[0]
         if kind == "heading":
             add_heading(document, block[2], block[1], page_break=first_heading)
@@ -465,7 +477,6 @@ def main() -> None:
         elif kind == "image":
             figure_count += 1
             add_image(document, figure_count, block[1], REPORT.parent / block[2])
-        index += 1
 
     document.save(OUTPUT)
     print(f"  {OUTPUT}  {OUTPUT.stat().st_size / 1024:.0f} KB，{figure_count} 张图，{table_count} 张表")

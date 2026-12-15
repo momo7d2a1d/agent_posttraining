@@ -132,3 +132,48 @@ def test_asking_after_the_tool_call_is_too_late():
 def test_no_tool_call_means_nothing_to_ask_about():
     """一个工具都没调：不存在「该问不问」。"""
     assert call_metrics(TASK, [], [{"role": "user", "content": "你好"}]).asked_before_tools is True
+
+
+def test_asked_and_revealed_slots_are_recorded_separately():
+    """问到的槽位和拿到的槽位分开记：两个列表都有，才算问到位。"""
+    messages = [
+        {"role": "user", "content": "帮我取消订单"},
+        {"role": "assistant", "content": "请问订单号是多少？"},
+        {"role": "user", "content": "我的订单号是 ORD-1。"},
+        {"role": "assistant", "content": None},
+        {"role": "tool", "content": "{}"},
+    ]
+    metrics = call_metrics(ASK_TASK, [], messages)
+    assert metrics.hidden_slots == 1
+    assert metrics.asked_slots == ["order_id"]
+    assert metrics.revealed_slots == ["order_id"]
+
+
+def test_asking_without_getting_an_answer_is_not_done():
+    """模型问了、用户没给（模拟器没听懂）：asked 有、revealed 空，不算问到位。"""
+    messages = [
+        {"role": "user", "content": "帮我取消订单"},
+        {"role": "assistant", "content": "请问订单号是多少？"},
+        {"role": "user", "content": "抱歉，我没太听明白，您能说得具体一点吗？"},
+        {"role": "assistant", "content": None},
+        {"role": "tool", "content": "{}"},
+    ]
+    metrics = call_metrics(ASK_TASK, [], messages)
+    assert metrics.asked_slots == ["order_id"]
+    assert metrics.revealed_slots == []
+    assert metrics.asked_before_tools is False
+
+
+def test_mentioning_the_noun_is_not_asking():
+    """模型没问订单号，就算模拟器把订单号给了也不算问过——评测看的是模型自己说了什么。"""
+    messages = [
+        {"role": "user", "content": "帮我取消订单"},
+        {"role": "assistant", "content": "您对订单的包装满意吗？"},
+        {"role": "user", "content": "我的订单号是 ORD-1。"},
+        {"role": "assistant", "content": None},
+        {"role": "tool", "content": "{}"},
+    ]
+    metrics = call_metrics(ASK_TASK, [], messages)
+    assert metrics.asked_slots == []
+    assert metrics.revealed_slots == ["order_id"]
+    assert metrics.asked_before_tools is False

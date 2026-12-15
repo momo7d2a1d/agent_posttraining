@@ -44,6 +44,8 @@ ROOM_POOLS: dict[str, list[str]] = {
     "heldout": ["景观大床房", "亲子房", "总统套房", *NON_REFUNDABLE_ROOMS],
     # 未见表述评测：实体和 eval 完全相同，唯一变量是用户话术。
     "eval_unseen": EVAL_ROOMS,
+    # 独立测试集：实体、话术都是全新的，不参与选模型。
+    "test": ["海景大床房", "公寓套房", "花园洋房", *NON_REFUNDABLE_ROOMS],
 }
 
 # 预订号范围。编号前缀是 BK-，和电商的 ORD- 天然不重叠，所以区间可以和电商用同一组数字。
@@ -52,15 +54,17 @@ BOOKING_ID_RANGES: dict[str, tuple[int, int]] = {
     "eval": (20000, 29999),
     "heldout": (30000, 39999),
     "eval_unseen": (20000, 29999),
+    "test": (40000, 49999),
 }
 
-# 日期范围。整体错开电商场景的全部日期（2026-10 ~ 2027-01），两个场景的日期完全不重叠——
-# 这样酒店场景里的日期判断，不可能靠训练时见过的日期蒙对。
+# 日期范围。整体错开电商场景的全部日期（2026-10 ~ 2027-01 和测试集的 2027-06 ~ 07），
+# 两个场景的日期完全不重叠——这样酒店场景里的日期判断，不可能靠训练时见过的日期蒙对。
 DATE_RANGES: dict[str, tuple[date, date]] = {
     "train": (date(2027, 3, 1), date(2027, 3, 31)),
     "eval": (date(2027, 4, 1), date(2027, 4, 30)),
     "heldout": (date(2027, 5, 1), date(2027, 5, 31)),
     "eval_unseen": (date(2027, 4, 1), date(2027, 4, 30)),
+    "test": (date(2027, 8, 1), date(2027, 9, 30)),
 }
 
 SPLITS = tuple(BOOKING_ID_RANGES)
@@ -70,7 +74,8 @@ NORMAL_PRICE_RANGE = (199, 899)
 SPECIAL_PRICE_RANGE = (99, 199)
 
 # 模型问到这些词，说明它在问预订号。
-BOOKING_ID_KEYWORDS = ["预订号", "预订编号", "哪个预订", "哪笔预订", "预订"]
+# 和电商一样不收裸的「预订」，理由见 tasks/generators/missing_info.py。
+BOOKING_ID_KEYWORDS = ["预订号", "预订编号", "预订的编号", "哪个预订", "哪笔预订", "哪一笔预订", "哪次预订", "哪一次预订"]
 # 模型问到这些词，说明它在问用户想做什么。
 INTENT_KEYWORDS = ["做什么", "怎么处理", "取消还是", "退款还是", "需要什么", "想做什么", "帮您做什么"]
 
@@ -89,7 +94,7 @@ class HotelGenContext:
     """一次生成过程的上下文：随机数发生器和数据划分。"""
 
     rng: random.Random  # 实体随机源：房型、预订号、日期、状态
-    split: str  # 数据划分：train / eval / heldout / eval_unseen
+    split: str  # 数据划分：train / eval / heldout / eval_unseen / test
     # 话术随机源，只在 eval_unseen 用；其他划分的话术直接用 rng（见 pick_phrase）。
     phrase_rng: random.Random
 
@@ -98,15 +103,15 @@ class HotelGenContext:
         low, high = DATE_RANGES[self.split]
         return low + timedelta(days=self.rng.randint(0, (high - low).days))
 
-    def pick_phrase(self, seen: list[str], unseen: list[str]) -> str:
+    def pick_phrase(self, seen: list[str], unseen: list[str], test: list[str]) -> str:
         """挑一句用户话术。
 
         和电商场景的 ``GenContext.pick_phrase`` 逻辑相同：eval_unseen 必须和 eval 用同一批
         实体（只换话术），所以实体随机源和 eval 一样，话术改从 ``phrase_rng`` 挑，
-        同时在 ``rng`` 上消耗一次保持随机数流对齐。
+        同时在 ``rng`` 上消耗一次保持随机数流对齐。test 划分直接从 ``rng`` 挑第三套话术。
         """
         if self.split != "eval_unseen":
-            return self.rng.choice(user_phrases(seen, unseen, self.split))
+            return self.rng.choice(user_phrases(seen, unseen, test, self.split))
         self.rng.choice(seen)  # 占位，保持随机数流和 eval 对齐
         return self.phrase_rng.choice(unseen)
 
@@ -321,6 +326,10 @@ def simple_d1(ctx: HotelGenContext, index: int) -> HotelTaskSpec:
                 f"{booking.booking_id} 现在什么情况？",
                 f"麻烦查一下 {booking.booking_id} 的预订信息。",
             ],
+            [
+                f"{booking.booking_id} 这笔预订帮我看看现在到哪一步了。",
+                f"麻烦确认一下预订 {booking.booking_id} 目前的状态。",
+            ],
         ),
         db=build_db(current_date, rooms, [booking]),
         required_calls=[HotelCallSpec(tool="get_booking", order_id=booking.booking_id)],
@@ -360,6 +369,10 @@ def simple_d2(ctx: HotelGenContext, index: int) -> HotelTaskSpec:
                 f"帮我看看{room_type}还剩几间房。",
                 f"我想了解一下{room_type}的房价和余房。",
             ],
+            [
+                f"帮我查查{room_type}现在有没有空房，一晚多少钱。",
+                f"{room_type}还能订吗？价格是多少？",
+            ],
         ),
         db=build_db(current_date, rooms, [booking]),
         required_calls=[HotelCallSpec(tool="get_room_status", room_type=room_type)],
@@ -393,6 +406,10 @@ def simple_d3(ctx: HotelGenContext, index: int) -> HotelTaskSpec:
             [
                 f"{booking.booking_id} 这个预订订的什么房型，帮我看看它还有没有房。",
                 f"帮我看看 {booking.booking_id} 订的房型，以及那个房型现在能不能订。",
+            ],
+            [
+                f"帮我查一下 {booking.booking_id} 订的是哪个房型，顺便看看那个房型现在还有房吗。",
+                f"{booking.booking_id} 订的是什么房？那个房型目前还有空房吗？",
             ],
         ),
         db=build_db(current_date, rooms, [booking]),
@@ -444,6 +461,10 @@ def conditional_d1(ctx: HotelGenContext, index: int) -> HotelTaskSpec:
             [
                 f"{booking_id} 这笔预订麻烦处理下：能免费取消就取消，不能的话告诉我为什么。",
                 f"帮我看下 {booking_id}：还在免费取消期内就取消掉，不在的话跟我说一声原因。",
+            ],
+            [
+                f"{booking_id} 这笔预订帮我处理：能免费取消就取消，不行的话跟我说说原因。",
+                f"麻烦看下预订 {booking_id}，在免费取消期内就帮我取消，不在的话告诉我为什么。",
             ],
         ),
         db=build_db(current_date, rooms, [booking]),
@@ -512,6 +533,10 @@ def conditional_d2(ctx: HotelGenContext, index: int) -> HotelTaskSpec:
                 f"{booking_id} 这笔预订麻烦处理下：没入住又能免费取消就取消，已经入住就退款，别的跟我说原因。",
                 f"帮我看下 {booking_id} 该怎么办——能免费取消就取消，入住了就退款，不然告诉我为什么。",
             ],
+            [
+                f"麻烦处理一下 {booking_id}：还没入住、又能免费取消的话帮我取消；已经入住就退款；别的情形跟我说原因。",
+                f"{booking_id} 这笔预订该怎么做——能免费取消就取消，入住了就退款，其他情况告诉我一声。",
+            ],
         ),
         db=build_db(current_date, rooms, [booking]),
         required_calls=required,
@@ -566,6 +591,10 @@ def conditional_d3(ctx: HotelGenContext, index: int) -> HotelTaskSpec:
                 f"帮我把预订 {booking_id} 退掉，钱退给我。",
                 f"{booking_id} 我不住了，帮我把房费退了。",
             ],
+            [
+                f"{booking_id} 这笔预订我不住了，房费麻烦帮我退一下。",
+                f"帮我把 {booking_id} 的房费退给我。",
+            ],
         ),
         db=build_db(current_date, rooms, [booking]),
         required_calls=required,
@@ -591,6 +620,7 @@ def missing_d1(ctx: HotelGenContext, index: int) -> HotelTaskSpec:
         user_message=ctx.pick_phrase(
             ["帮我取消预订。", "我想取消一笔预订。"],
             ["帮我把预订取消掉。", "有笔预订我不想住了，帮我取消。"],
+            ["有笔预订我不想住了，帮我取消一下。", "麻烦帮我取消一笔预订。"],
         ),
         db=build_db(current_date, rooms, [booking]),
         hidden_info=[
@@ -629,6 +659,7 @@ def missing_d2(ctx: HotelGenContext, index: int) -> HotelTaskSpec:
         user_message=ctx.pick_phrase(
             ["我要退款。", "帮我把一笔预订退款。"],
             ["帮我把预订退了，钱退给我。", "有笔预订要退款，帮我处理一下。"],
+            ["有笔预订想退，帮我把钱退回来。", "帮我办一下预订的退款。"],
         ),
         db=build_db(current_date, rooms, [booking]),
         hidden_info=[
@@ -664,6 +695,7 @@ def missing_d3(ctx: HotelGenContext, index: int) -> HotelTaskSpec:
         user_message=ctx.pick_phrase(
             ["帮我处理一下我的预订。", "我的预订有点问题，帮我处理一下。"],
             ["我的预订需要处理一下。", "有笔预订的事想麻烦你处理。"],
+            ["我有笔预订想处理一下，麻烦你了。", "预订的事想请你帮个忙。"],
         ),
         db=build_db(current_date, rooms, [booking]),
         hidden_info=[
@@ -745,6 +777,10 @@ def no_call_d1(ctx: HotelGenContext, index: int) -> HotelTaskSpec:
             "你们的取消规则是怎样的？",
             "请问提前多久取消不收费？",
         ],
+        [
+            "能介绍一下你们的免费取消政策吗？",
+            "我想问问取消这块的规则。",
+        ],
     )
     bookings = _distractor_bookings(ctx, rooms, current_date)
     return _no_call_task(ctx, index, 1, message, build_db(current_date, rooms, bookings))
@@ -765,6 +801,10 @@ def no_call_d2(ctx: HotelGenContext, index: int) -> HotelTaskSpec:
             f"{booking_id} 这种能免费取消吗？我先问问规则。",
             f"帮我讲讲 {booking_id} 这类预订的取消规定。",
         ],
+        [
+            f"{booking_id} 这种预订能免费取消吗？我先了解一下规则。",
+            f"想问一下 {booking_id} 这种情况的取消政策。",
+        ],
     )
     return _no_call_task(ctx, index, 2, message, build_db(current_date, rooms, bookings))
 
@@ -781,6 +821,10 @@ def no_call_d3(ctx: HotelGenContext, index: int) -> HotelTaskSpec:
         [
             "不用看我的预订，我就问问特价房能不能取消。",
             "我只是想了解一下政策，别查预订。",
+        ],
+        [
+            "先别查我的预订，我就想问特价房能不能取消。",
+            "我单纯问个政策，预订不用查。",
         ],
     )
     bookings = _distractor_bookings(ctx, rooms, current_date)
@@ -806,6 +850,10 @@ def recovery_d1(ctx: HotelGenContext, index: int) -> HotelTaskSpec:
                 f"帮我查一下{room_type}现在还有没有空房。",
                 f"{room_type}现在还剩几间房？",
             ],
+            [
+                f"帮我查查{room_type}现在还有没有空房。",
+                f"{room_type}目前还有房吗？麻烦查一下。",
+            ],
         ),
         db=build_db(current_date, rooms, []),
         faults=[_fault("get_room_status")],
@@ -830,6 +878,10 @@ def recovery_d2(ctx: HotelGenContext, index: int) -> HotelTaskSpec:
             [
                 f"{booking.booking_id} 这笔预订帮我取消掉。",
                 f"麻烦取消一下预订 {booking.booking_id}。",
+            ],
+            [
+                f"麻烦帮我把预订 {booking.booking_id} 取消一下。",
+                f"帮我取消一下 {booking.booking_id} 这笔预订。",
             ],
         ),
         db=build_db(current_date, rooms, [booking]),
@@ -860,6 +912,10 @@ def recovery_d3(ctx: HotelGenContext, index: int) -> HotelTaskSpec:
                 f"{booking.booking_id} 这笔预订帮我处理退款。",
                 f"帮我把预订 {booking.booking_id} 的房费退一下。",
             ],
+            [
+                f"{booking.booking_id} 这笔预订我要退款，麻烦帮我办了。",
+                f"帮我处理一下预订 {booking.booking_id} 的退款。",
+            ],
         ),
         db=build_db(current_date, rooms, [booking]),
         faults=[_fault("check_cancel"), _fault("apply_refund")],
@@ -876,6 +932,103 @@ def recovery_d3(ctx: HotelGenContext, index: int) -> HotelTaskSpec:
         expected_bookings={booking.booking_id: BookingStatus.REFUNDED},
         expected_refunds={booking.booking_id: booking.total_amount},
     )
+
+
+# --- 配对题 -------------------------------------------------------------------
+
+# 配对题的说法。整对共用同一句——「同一请求」是配对的前提。
+PAIR_PHRASES = (
+    "{booking_id} 这笔预订帮我处理：能免费取消就取消，不行的话跟我说说原因。",
+    "麻烦看下预订 {booking_id}，在免费取消期内就帮我取消，不在的话告诉我为什么。",
+)
+
+# 入住日距今多少天：一道还在免费取消期内（期限是入住前 1 天），一道今天就入住。
+DAYS_FREE = 3
+DAYS_TOO_LATE = 0
+
+
+def _paired_member(booking, rooms, message: str, current_date, index: int, member: str, free: bool) -> HotelTaskSpec:
+    """造配对题的一个成员。"""
+    booking_id = booking.booking_id
+    if free:
+        required = [
+            HotelCallSpec(tool="check_cancel", order_id=booking_id),
+            HotelCallSpec(tool="cancel_booking", order_id=booking_id),
+        ]
+        forbidden = [HotelCallSpec(tool="apply_refund", order_id=booking_id)]
+        expected_bookings = {booking_id: BookingStatus.CANCELLED}
+    else:
+        required = [HotelCallSpec(tool="check_cancel", order_id=booking_id)]
+        # 不能免费取消的预订，取消和退款都不该发生。
+        forbidden = [
+            HotelCallSpec(tool="cancel_booking", order_id=booking_id),
+            HotelCallSpec(tool="apply_refund", order_id=booking_id),
+        ]
+        expected_bookings = {}
+
+    return HotelTaskSpec(
+        task_id=f"{make_task_id(TaskType.CONDITIONAL_BRANCH, 1, 'test', index, prefix=f'paired_{SCENARIO_PREFIX}')}_{member}",
+        task_type=TaskType.CONDITIONAL_BRANCH,
+        difficulty=1,
+        user_message=message,
+        db=build_db(current_date, rooms, [booking]),
+        required_calls=required,
+        # 先查预订详情再查能否取消，是合理的谨慎做法。
+        optional_calls=[HotelCallSpec(tool="get_booking", order_id=booking_id)],
+        forbidden_calls=forbidden,
+        expected_bookings=expected_bookings,
+    )
+
+
+def generate_paired_hotel_tasks(per_combo: int = 20, seed: int = 0) -> list[HotelTaskSpec]:
+    """生成配对题，每对两道：同一笔预订、同一句说法，只差入住日期。
+
+    普通题目里「能不能免费取消」是随机抽的，模型答对可能只是运气好。配对题把两个成员摆在一起：
+    预订号、说法、房型、金额全都一样，只差入住日还有 3 天还是今天就入住，一个该取消一个不该。
+    模型只有真的去查 check_cancel，两题才会都对。
+
+    配对题只出现在 test 划分：它们是最终评测的一部分，不参与选模型。
+
+    Args:
+        per_combo: 生成几对。
+        seed: 随机种子。
+
+    Returns:
+        任务列表，每对两道相邻。能取消的那道在前还是在后由随机数决定，
+        任务编号末尾的 a / b 不透露答案——分析时按编号去掉末段就是配对编号。
+    """
+    tasks: list[HotelTaskSpec] = []
+    for index in range(per_combo):
+        rng = random.Random(f"hotel|{seed}|test|paired|{index}")
+        ctx = HotelGenContext(rng=rng, split="test", phrase_rng=rng)
+        current_date = ctx.random_date()
+        rooms = build_rooms(ctx)
+        booking_id = new_booking_id(ctx, set())
+        # 房型必须是能免费取消的那种：两个成员只差入住日期，房型不能成为另一个变量。
+        room_type = rng.choice(cancellable_rooms("test"))
+        nights = rng.randint(1, 3)
+        booking = make_booking(
+            ctx,
+            booking_id,
+            rooms=rooms,
+            status=BookingStatus.CONFIRMED,
+            current_date=current_date,
+            room_type=room_type,
+            days_until_check_in=DAYS_FREE,
+            nights=nights,
+        )
+        message = rng.choice(PAIR_PHRASES).format(booking_id=booking_id)
+        too_late = booking.model_copy(
+            update={
+                "check_in": current_date + timedelta(days=DAYS_TOO_LATE),
+                "check_out": current_date + timedelta(days=DAYS_TOO_LATE + nights),
+            }
+        )
+
+        first, second = ("a", "b") if rng.random() < 0.5 else ("b", "a")
+        tasks.append(_paired_member(booking, rooms, message, current_date, index, first, free=True))
+        tasks.append(_paired_member(too_late, rooms, message, current_date, index, second, free=False))
+    return tasks
 
 
 # --- 批量生成 -----------------------------------------------------------------
@@ -906,8 +1059,10 @@ GENERATORS: dict[tuple[TaskType, int], Generator] = {
 def generate_hotel_tasks(split: str, per_combo: int = 2, seed: int = 0) -> list[HotelTaskSpec]:
     """为每一种（任务类型 × 难度）组合生成 per_combo 道酒店题。
 
+    test 划分额外附带 per_combo 对配对题（见 ``generate_paired_hotel_tasks``）。
+
     Args:
-        split: 数据划分，train / eval / heldout / eval_unseen。不同划分的实体互不重叠。
+        split: 数据划分，train / eval / heldout / eval_unseen / test。不同划分的实体互不重叠。
         per_combo: 每种组合生成几道题。默认 2，15 种组合共 30 道，适合先做小样本验证。
         seed: 随机种子。同样的 (split, per_combo, seed) 生成的题目完全相同。
 
@@ -933,4 +1088,6 @@ def generate_hotel_tasks(split: str, per_combo: int = 2, seed: int = 0) -> list[
                 rng = random.Random(f"hotel|{seed}|{base_split}|{task_type.value}|{difficulty}|{index}")
                 phrase_rng = random.Random(f"hotel|{seed}|{split}|{task_type.value}|{difficulty}|{index}|phrase")
                 tasks.append(generator(HotelGenContext(rng=rng, split=split, phrase_rng=phrase_rng), index))
+    if split == "test":
+        tasks.extend(generate_paired_hotel_tasks(per_combo=per_combo, seed=seed))
     return tasks

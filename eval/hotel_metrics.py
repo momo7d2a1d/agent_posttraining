@@ -11,6 +11,7 @@ from hotel import BookingStatus, HotelDatabase, HotelSandbox, HotelTaskSpec
 from sandbox import ToolCallRecord, Trajectory
 
 from .calls import call_metrics
+from .groups import phrasing_skeleton, policy_tags, tool_set
 from .metrics import (
     ASKED_TOO_LATE,
     FINAL_STATE_MISMATCH,
@@ -20,6 +21,7 @@ from .metrics import (
     TaskResult,
     add_failure,
 )
+from .reply import check_reply
 
 # --- 酒店场景的策略违规代码 ---------------------------------------------------
 CANCEL_WITHOUT_CHECK = "cancel_without_check"  # 取消前没有先确认能否免费取消
@@ -146,6 +148,13 @@ def evaluate_hotel(task: HotelTaskSpec, trajectory: Trajectory, db: HotelDatabas
         redundant_calls=metrics.redundant_calls,
         policy_violations=_policy_violations(task, records),
         asked_before_tools=metrics.asked_before_tools,
+        hidden_slots=metrics.hidden_slots,
+        asked_slots=metrics.asked_slots,
+        revealed_slots=metrics.revealed_slots,
+        reply_violations=check_reply(trajectory.messages, trajectory.final_reply),
+        phrasing=phrasing_skeleton(task.user_message),
+        tool_set=tool_set(task),
+        policy_tags=policy_tags(task),
         stopped_reason=trajectory.stopped_reason,
         turns=trajectory.turns,
     )

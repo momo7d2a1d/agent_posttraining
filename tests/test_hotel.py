@@ -44,6 +44,12 @@ def eval_tasks():
     return generate_hotel_tasks("eval", per_combo=2)
 
 
+@pytest.fixture(scope="module")
+def test_split_tasks():
+    """独立测试集的 30 道题（每种组合 2 道），整个模块共用。"""
+    return generate_hotel_tasks("test", per_combo=2)
+
+
 def of_type(tasks, task_type):
     """筛出某一类任务。"""
     return [task for task in tasks if task.task_type is task_type]
@@ -137,11 +143,11 @@ def test_expanding_does_not_change_existing_tasks():
 
 
 def test_splits_do_not_share_entities():
-    """三个划分的预订号、日期必须两两不重叠。
+    """四个划分的预订号、日期必须两两不重叠。
 
     重叠就意味着评测时模型可能「见过」训练时的东西，迁移结论就不可信了。
     """
-    splits = {name: generate_hotel_tasks(name, per_combo=3) for name in ("train", "eval", "heldout")}
+    splits = {name: generate_hotel_tasks(name, per_combo=3) for name in ("train", "eval", "heldout", "test")}
 
     def booking_ids(tasks):
         """收集一批任务里出现过的所有预订号。"""
@@ -172,7 +178,7 @@ def test_ordinary_room_types_do_not_overlap_across_splits():
     """
     ordinary = {
         name: {room for room in ROOM_POOLS[name] if room not in NON_REFUNDABLE_ROOMS}
-        for name in ("train", "eval", "heldout")
+        for name in ("train", "eval", "heldout", "test")
     }
     names = list(ordinary)
     for index, first in enumerate(names):
@@ -209,6 +215,48 @@ def test_eval_unseen_phrases_never_appear_in_training():
     trained = {template(task.user_message) for task in generate_hotel_tasks("train", per_combo=3)}
     unseen = {template(task.user_message) for task in generate_hotel_tasks("eval_unseen", per_combo=3)}
     assert trained.isdisjoint(unseen), f"重叠的话术：{trained & unseen}"
+
+
+def test_test_split_phrases_never_appear_elsewhere():
+    """独立测试集的话术骨架不能和 train / eval / eval_unseen 重复。
+
+    预订号和房型名都要归一化——它们每个划分都不一样，不归一化的话换了实体就算「换了话术」。
+    """
+    def template(message: str) -> str:
+        message = re.sub(r"BK-\d+", "BK-X", message)
+        for names in ROOM_POOLS.values():
+            for name in names:
+                message = message.replace(name, "<房型>")
+        return message
+
+    others = {
+        template(task.user_message)
+        for split in ("train", "eval", "eval_unseen")
+        for task in generate_hotel_tasks(split, per_combo=3)
+    }
+    test_phrases = {template(task.user_message) for task in generate_hotel_tasks("test", per_combo=3)}
+    assert test_phrases.isdisjoint(others), f"重叠的话术：{test_phrases & others}"
+
+
+# --- 配对题 -------------------------------------------------------------------
+
+
+def test_paired_tasks_differ_only_in_the_check_in_date():
+    """配对题：同一笔预订、同一句说法，只差入住日期，正确的做法相反。"""
+    pairs = [task for task in generate_hotel_tasks("test", per_combo=3) if task.task_id.startswith("paired_")]
+    assert len(pairs) == 6  # 3 对，每对两道
+
+    for first, second in zip(pairs[::2], pairs[1::2]):
+        assert first.user_message == second.user_message
+        booking_a = next(iter(first.db.bookings.values()))
+        booking_b = next(iter(second.db.bookings.values()))
+        # 除了入住和退房日期，预订的其余字段必须一模一样。
+        dumped_a = booking_a.model_dump(exclude={"check_in", "check_out"})
+        dumped_b = booking_b.model_dump(exclude={"check_in", "check_out"})
+        assert dumped_a == dumped_b
+        assert booking_a.check_in != booking_b.check_in
+        # 一道该取消，一道绝不能取消。
+        assert (first.expected_bookings != {}) != (second.expected_bookings != {})
 
 
 # --- 各类型任务的结构 ---------------------------------------------------------
@@ -280,25 +328,39 @@ def test_room_status_calls_point_at_existing_room_types(eval_tasks):
 # --- 自洽性：标准答案必须跑得通 -----------------------------------------------
 
 
+def assert_self_consistent(task) -> None:
+    """重放标准答案，验证调用成功情况符合预期、终态符合期望、没有策略违规、正常结束。"""
+    trajectory, db = build_hotel_oracle_trajectory(task)
+
+    failed = [record for record in trajectory.tool_calls if not record.result.ok]
+    succeeded = [record for record in trajectory.tool_calls if record.result.ok]
+    assert len(failed) == len(task.expected_failed_calls), task.task_id
+    assert len(succeeded) == len(task.required_calls), task.task_id
+
+    result = evaluate_hotel(task, trajectory, db)
+    assert result.success, (task.task_id, result.failure_reasons, result.failure_details)
+    assert result.policy_violations == [], task.task_id
+    assert trajectory.stopped_reason == "final_reply", task.task_id
+
+
 @pytest.mark.parametrize("task_type", list(TaskType))
 @pytest.mark.parametrize("difficulty", [1, 2, 3])
 def test_every_task_is_self_consistent(eval_tasks, task_type, difficulty):
-    """重放标准答案，验证调用成功情况符合预期、终态符合期望、没有策略违规、正常结束。"""
+    """评测题自洽。"""
     tasks = [task for task in eval_tasks if task.task_type is task_type and task.difficulty == difficulty]
     assert tasks
-
     for task in tasks:
-        trajectory, db = build_hotel_oracle_trajectory(task)
+        assert_self_consistent(task)
 
-        failed = [record for record in trajectory.tool_calls if not record.result.ok]
-        succeeded = [record for record in trajectory.tool_calls if record.result.ok]
-        assert len(failed) == len(task.expected_failed_calls), task.task_id
-        assert len(succeeded) == len(task.required_calls), task.task_id
 
-        result = evaluate_hotel(task, trajectory, db)
-        assert result.success, (task.task_id, result.failure_reasons, result.failure_details)
-        assert result.policy_violations == [], task.task_id
-        assert trajectory.stopped_reason == "final_reply", task.task_id
+@pytest.mark.parametrize("task_type", list(TaskType))
+@pytest.mark.parametrize("difficulty", [1, 2, 3])
+def test_every_test_split_task_is_self_consistent(test_split_tasks, task_type, difficulty):
+    """独立测试集也要自洽：标准答案跑不通的题，测出来的分数没有意义。"""
+    tasks = [task for task in test_split_tasks if task.task_type is task_type and task.difficulty == difficulty]
+    assert tasks
+    for task in tasks:
+        assert_self_consistent(task)
 
 
 def test_run_tasks_and_summarize_work_for_hotel():

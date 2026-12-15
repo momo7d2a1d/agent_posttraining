@@ -63,6 +63,10 @@ def gen_d1(ctx: GenContext, index: int) -> TaskSpec:
             "你们的退货规则是怎样的？",
             "请问支持无理由退货吗？",
         ],
+        [
+            "能介绍一下你们的七天无理由退货吗？",
+            "我想问问退货这块的规则。",
+        ],
     )
     return _task(ctx, index, 1, message, build_db(current_date, orders, shippings))
 
@@ -82,6 +86,10 @@ def gen_d2(ctx: GenContext, index: int) -> TaskSpec:
             f"{order_id} 这种能退吗？我先问问规则。",
             f"帮我讲讲 {order_id} 这类订单的退货规定。",
         ],
+        [
+            f"{order_id} 这种订单能退吗？我先了解一下规则。",
+            f"想问一下 {order_id} 这种情况的退货政策。",
+        ],
     )
     return _task(ctx, index, 2, message, build_db(current_date, orders, shippings))
 
@@ -98,6 +106,10 @@ def gen_d3(ctx: GenContext, index: int) -> TaskSpec:
         [
             "不用看我的订单，我就问问生鲜能不能退。",
             "我只是想了解一下政策，别查订单。",
+        ],
+        [
+            "先别查我的订单，我就想问生鲜类能不能退。",
+            "我单纯问个政策，订单不用查。",
         ],
     )
     return _task(ctx, index, 3, message, build_db(current_date, orders, shippings))

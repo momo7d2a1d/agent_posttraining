@@ -153,8 +153,9 @@ def main() -> None:
         shuffle=True,
         collate_fn=lambda batch: collate(batch, tokenizer.pad_token_id),
     )
-    # 最后一组凑不满 grad_accum 的样本会被丢弃，不影响训练。
-    total_steps = len(loader) // args.grad_accum * args.epochs
+    # 每轮末尾凑不满 grad_accum 的那几批会单独更新一次（见下面），所以每轮的更新次数向上取整。
+    steps_per_epoch = -(-len(loader) // args.grad_accum)
+    total_steps = steps_per_epoch * args.epochs
     if args.max_steps is not None:
         total_steps = min(total_steps, args.max_steps)
     optimizer = torch.optim.AdamW([param for param in model.parameters() if param.requires_grad], lr=args.learning_rate)
@@ -182,6 +183,13 @@ def main() -> None:
                     print(f"epoch {epoch + 1}  step {global_step}/{total_steps}  loss {loss.item():.4f}  {elapsed:.0f} 秒", flush=True)
                 if args.max_steps is not None and global_step >= args.max_steps:
                     break
+        # 每轮末尾把攒着的梯度更新掉并清零。不这样做的话，凑不满 grad_accum 的那几批梯度会
+        # 带进下一轮：450 条每轮剩 2 条、480 条正好整除，两次训练走的就不是同一种更新节奏。
+        if len(loader) % args.grad_accum and (args.max_steps is None or global_step < args.max_steps):
+            optimizer.step()
+            scheduler.step()
+            optimizer.zero_grad()
+            global_step += 1
         print(f"epoch {epoch + 1} 平均 loss {epoch_loss / len(loader):.4f}", flush=True)
         # 每个 epoch 存一份 adapter：训练轮数对行为的影响可能很大
         # （M5 观察到信息缺失类任务在后期被训坏），需要能回头评测早期 checkpoint。

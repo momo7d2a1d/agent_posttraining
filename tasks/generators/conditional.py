@@ -57,6 +57,10 @@ def gen_d1(ctx: GenContext, index: int) -> TaskSpec:
                 f"{order_id} 这个订单麻烦处理下：没发货就取消，发货了就查物流。",
                 f"帮我看下 {order_id}：还没发货的话取消掉，发货了就告诉我物流到哪了。",
             ],
+            [
+                f"{order_id} 这单帮我处理：还没发货就取消，已经发货就查一下物流。",
+                f"麻烦看下订单 {order_id}，没发货的话帮我取消，发货了告诉我物流到哪了。",
+            ],
         ),
         db=build_db(current_date, [order], shippings),
         required_calls=[CallSpec(tool="get_order", order_id=order_id), branch_call],
@@ -98,6 +102,10 @@ def gen_d2(ctx: GenContext, index: int) -> TaskSpec:
             [
                 f"{order_id} 麻烦处理一下：没发货取消、发货查物流、签收查退货资格。",
                 f"帮我看下 {order_id} 现在该做什么——没发货取消，发货查物流，签收看能不能退。",
+            ],
+            [
+                f"{order_id} 这单麻烦看下：没发货就取消，发货了查物流，已经签收的话帮我确认能不能退。",
+                f"订单 {order_id} 帮我处理一下：没发货取消，发货查物流，签收了看退货资格。",
             ],
         ),
         db=build_db(current_date, [order], shippings),
@@ -153,6 +161,10 @@ def gen_d3(ctx: GenContext, index: int) -> TaskSpec:
             [
                 f"{order_id} 我要退货，先看能不能退，能退就直接退款。",
                 f"帮我处理 {order_id} 的退货：符合条件就退款，不符合就告诉我原因。",
+            ],
+            [
+                f"{order_id} 我想退货退款，先帮我确认能不能退，能退就退给我。",
+                f"帮我处理一下 {order_id} 的退货：先看有没有资格，有的话直接退款。",
             ],
         ),
         db=build_db(current_date, [order], [shipping]),

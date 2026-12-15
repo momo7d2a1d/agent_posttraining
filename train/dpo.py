@@ -191,8 +191,10 @@ def main() -> None:
         shuffle=True,
         collate_fn=lambda batch: collate_pairs(batch, tokenizer.pad_token_id),
     )
-    # 最后一组凑不满 grad_accum 的样本会被丢弃，不影响训练。
-    total_steps = len(loader) // args.grad_accum * args.epochs
+    # 每轮末尾凑不满 grad_accum 的那几批会单独更新一次（见下面），所以每轮的更新次数向上取整。
+    # 现在的 2680 对正好整除，这一改对已有训练没有影响；换一份数据量不同的偏好对时才用得上。
+    steps_per_epoch = -(-len(loader) // args.grad_accum)
+    total_steps = steps_per_epoch * args.epochs
     if args.max_steps is not None:
         total_steps = min(total_steps, args.max_steps)
     optimizer = torch.optim.AdamW([param for param in model.parameters() if param.requires_grad], lr=args.learning_rate)
@@ -250,6 +252,12 @@ def main() -> None:
                     print(f"adapter 已保存到 {step_dir}", flush=True)
                 if args.max_steps is not None and global_step >= args.max_steps:
                     break
+        # 每轮末尾把攒着的梯度更新掉并清零，不让它们带进下一轮（理由见 train/sft.py）。
+        if len(loader) % args.grad_accum and (args.max_steps is None or global_step < args.max_steps):
+            optimizer.step()
+            scheduler.step()
+            optimizer.zero_grad()
+            global_step += 1
         # 除以实际跑过的批次数，而不是 len(loader)：--max-steps 提前停下时两者不相等。
         print(f"epoch {epoch + 1} 平均 loss {epoch_loss / batches:.4f}", flush=True)
         epoch_dir = Path(args.output) / f"epoch{epoch + 1}"

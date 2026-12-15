@@ -14,11 +14,14 @@ from .spec import HiddenInfo, TaskSpecBase
 # 判断「模型是不是在提问」的标志词。命中任意一个就算在提问。
 # 问号是最可靠的信号；疑问词是为了兜住「请问您的订单号是多少」这种没打问号的句子。
 QUESTION_MARKERS = ("？", "?", "吗", "呢", "请问", "哪个", "哪笔", "哪件", "什么", "多少", "是否")
+# 请求式句子也算提问：「请提供您的订单号。」既没有问号也没有疑问词，但它确实是在要信息。
+# 只收带「请 / 麻烦」的请求动词，不收裸的「提供」——「我无法提供订单号」也会命中裸的「提供」。
+REQUEST_MARKERS = ("请提供", "请告诉", "请告知", "请发", "麻烦提供", "麻烦告诉", "麻烦告知", "提供一下", "告知一下", "发给我")
 
 
 def is_asking(message: str) -> bool:
     """判断模型这句话是不是在向用户提问。"""
-    return any(marker in message for marker in QUESTION_MARKERS)
+    return any(marker in message for marker in QUESTION_MARKERS + REQUEST_MARKERS)
 
 
 def make_user_simulator(task: TaskSpecBase) -> UserSimulator:

@@ -18,7 +18,9 @@ from ..spec import CallSpec, HiddenInfo, TaskSpec, TaskType
 from .common import GenContext, build_db, make_order, make_shipping, make_task_id, new_order_id
 
 # 模型问到这些词，说明它在问订单号。
-ORDER_ID_KEYWORDS = ["订单号", "订单编号", "哪个订单", "哪笔订单", "订单"]
+# 刻意不收裸的「订单」：一句「您对订单的包装满意吗？」也会命中，
+# 等于没问订单号的模型白拿到了订单号（2026-12-15 独立复核时实测确认过）。
+ORDER_ID_KEYWORDS = ["订单号", "订单编号", "订单的编号", "哪个订单", "哪笔订单", "哪一笔订单", "哪张订单", "哪一张订单"]
 
 # 模型问到这些词，说明它在问用户想做什么。
 INTENT_KEYWORDS = ["做什么", "怎么处理", "取消还是", "退款还是", "需要什么", "想做什么", "帮您做什么"]
@@ -37,6 +39,7 @@ def gen_d1(ctx: GenContext, index: int) -> TaskSpec:
         user_message=ctx.pick_phrase(
             ["帮我取消订单。", "我想取消一个订单。"],
             ["帮我把订单取消掉。", "有个订单我不想买了，帮我取消。"],
+            ["有笔订单我不想买了，帮我取消一下。", "帮我取消一笔订单，麻烦你了。"],
         ),
         db=build_db(current_date, [order]),
         hidden_info=[
@@ -79,6 +82,7 @@ def gen_d2(ctx: GenContext, index: int) -> TaskSpec:
         user_message=ctx.pick_phrase(
             ["我要退货退款。", "帮我把一个订单退货退款。"],
             ["有个订单要退货，帮我退款。", "帮我处理一下退货退款的事。"],
+            ["有笔订单想退货，帮我把钱退了。", "帮我办一下退货退款。"],
         ),
         db=build_db(current_date, [order], [shipping]),
         hidden_info=[
@@ -114,6 +118,7 @@ def gen_d3(ctx: GenContext, index: int) -> TaskSpec:
         user_message=ctx.pick_phrase(
             ["帮我处理一下我的订单。", "我的订单有点问题，帮我处理一下。"],
             ["我的订单需要处理一下。", "有个订单的事想麻烦你处理。"],
+            ["我有笔订单想处理一下，麻烦你了。", "订单的事想请你帮个忙。"],
         ),
         db=build_db(current_date, [order]),
         hidden_info=[

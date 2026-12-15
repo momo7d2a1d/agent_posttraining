@@ -5,7 +5,7 @@
 **可复现**：所有随机性都来自传入的 ``random.Random``。同一个 seed 生成的题目完全相同——
 实验要能重跑，题目就必须能重新生成出一模一样的。
 
-**不重叠**：train / eval / heldout 用互不重叠的商品、订单号和日期范围。
+**不重叠**：train / eval / heldout / test 用互不重叠的商品、订单号和日期范围。
 这样评测时模型面对的是没见过的实体，测出来的才是行为，而不是背下来的答案。
 """
 
@@ -48,8 +48,24 @@ HELD_OUT_PRODUCTS: dict[str, list[str]] = {
     "定制": ["定制项链", "刻字木盒", "手绘肖像"],
 }
 
+# 独立测试集用的商品池。测试集是最终评测，不参与选模型，实体和话术都要是全新的。
+TEST_PRODUCTS: dict[str, list[str]] = {
+    "数码": ["投影仪", "机械手柄", "扩展坞"],
+    "服饰": ["冲锋衣", "真丝围巾", "工装裤"],
+    "家居": ["懒人沙发", "加湿器", "鞋柜"],
+    "图书": ["设计模式", "追风筝的人", "万历十五年"],
+    "生鲜": ["冷鲜三文鱼", "有机蓝莓", "鲜切水果"],
+    "定制": ["定制袖扣", "刻字保温杯", "手绘瓷盘"],
+}
+
 # 划分名 -> 商品池。
-PRODUCT_POOLS = {"train": TRAIN_PRODUCTS, "eval": EVAL_PRODUCTS, "heldout": HELD_OUT_PRODUCTS, "eval_unseen": EVAL_PRODUCTS}
+PRODUCT_POOLS = {
+    "train": TRAIN_PRODUCTS,
+    "eval": EVAL_PRODUCTS,
+    "heldout": HELD_OUT_PRODUCTS,
+    "eval_unseen": EVAL_PRODUCTS,
+    "test": TEST_PRODUCTS,
+}
 
 # 各品类的单价范围（元）。
 PRICE_RANGES: dict[str, tuple[int, int]] = {
@@ -72,6 +88,8 @@ ORDER_ID_RANGES: dict[str, tuple[int, int]] = {
     # 未见表述评测：实体范围和 eval 完全相同，唯一变量是用户话术。
     # 这样两组对比时，差异只来自话术，不来自商品和订单号。
     "eval_unseen": (20000, 29999),
+    # 独立测试集：实体、话术都是全新的，不参与选模型。
+    "test": (40000, 49999),
 }
 
 # 各划分的日期范围，互不重叠。退货期是相对天数，模型必须学会算差值而不是记住具体日期。
@@ -80,27 +98,36 @@ DATE_RANGES: dict[str, tuple[date, date]] = {
     "eval": (date(2026, 12, 1), date(2026, 12, 31)),
     "heldout": (date(2027, 1, 1), date(2027, 1, 31)),
     "eval_unseen": (date(2026, 12, 1), date(2026, 12, 31)),
+    "test": (date(2027, 6, 1), date(2027, 7, 31)),
 }
 
 SPLITS = tuple(ORDER_ID_RANGES)
 
 
-def user_phrases(seen: list[str], unseen: list[str], split: str) -> list[str]:
+def user_phrases(seen: list[str], unseen: list[str], test: list[str], split: str) -> list[str]:
     """挑出该划分可用的用户话术。
 
     「未见表述」实验的关键：eval_unseen 划分只用 unseen 里的说法，模型训练时从没见过。
     测的是模型学到的是「理解任务意图」还是「记住模板」——M5 的评测集已经接近饱和，
     训练和评测共用同一批话术是重要原因。
 
+    test 划分用第三套说法：独立测试集要求实体和话术都没参与过选模型，
+    所以它不能复用 seen，也不能复用 unseen。
+
     Args:
         seen: 训练和常规评测用的话术。
         unseen: 只在 eval_unseen 划分用的话术。
+        test: 只在 test 划分用的话术。
         split: 数据划分。
 
     Returns:
         该划分可用的话术列表。
     """
-    return unseen if split == "eval_unseen" else seen
+    if split == "eval_unseen":
+        return unseen
+    if split == "test":
+        return test
+    return seen
 
 
 # --- 生成上下文 ---------------------------------------------------------------
@@ -111,7 +138,7 @@ class GenContext:
     """一次生成过程的上下文：随机数发生器和数据划分。"""
 
     rng: random.Random  # 实体随机源：商品、订单号、日期、状态
-    split: str  # 数据划分：train / eval / heldout / eval_unseen
+    split: str  # 数据划分：train / eval / heldout / eval_unseen / test
     # 话术随机源，只在 eval_unseen 用；其他划分的话术直接用 rng（见 pick_phrase）。
     phrase_rng: random.Random
 
@@ -120,7 +147,7 @@ class GenContext:
         lo, hi = DATE_RANGES[self.split]
         return lo + timedelta(days=self.rng.randint(0, (hi - lo).days))
 
-    def pick_phrase(self, seen: list[str], unseen: list[str]) -> str:
+    def pick_phrase(self, seen: list[str], unseen: list[str], test: list[str]) -> str:
         """挑一句用户话术。
 
         eval_unseen 的要求和别的划分不同：它必须和 eval 用**同一批实体**（只换话术），
@@ -128,15 +155,18 @@ class GenContext:
         ``phrase_rng`` 挑；同时在 ``rng`` 上照样消耗一次，否则话术之后还要抽的实体
         （例如无须调用类任务的诱饵订单）会和 eval 错位。
 
+        test 划分没有这个约束（它的实体本来就是另一批），所以直接从 ``rng`` 挑第三套话术。
+
         Args:
             seen: 训练和常规评测用的话术。
             unseen: 只在 eval_unseen 划分用的话术。
+            test: 只在 test 划分用的话术。
 
         Returns:
             挑出来的那句话。
         """
         if self.split != "eval_unseen":
-            return self.rng.choice(user_phrases(seen, unseen, self.split))
+            return self.rng.choice(user_phrases(seen, unseen, test, self.split))
         self.rng.choice(seen)  # 占位，保持随机数流和 eval 对齐
         return self.phrase_rng.choice(unseen)
 

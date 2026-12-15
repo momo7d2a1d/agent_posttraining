@@ -13,6 +13,7 @@ from typing import Callable
 from ..spec import TaskSpec, TaskType
 from . import conditional, error_recovery, missing_info, no_call, simple_call
 from .common import SPLITS, GenContext
+from .paired import generate_paired_tasks
 
 # 生成函数的统一签名：(生成上下文, 该组合内的序号) -> 任务
 Generator = Callable[[GenContext, int], TaskSpec]
@@ -40,6 +41,9 @@ GENERATORS: dict[tuple[TaskType, int], Generator] = {
 def generate_tasks(split: str, per_combo: int = 2, seed: int = 0) -> list[TaskSpec]:
     """为每一种（任务类型 × 难度）组合生成 per_combo 道题。
 
+    test 划分额外附带 per_combo 对配对题（见 ``paired.py``）：同一个订单、同一句说法，
+    只差一个政策属性，正确的做法相反。
+
     Args:
         split: 数据划分，train / eval / heldout。不同划分的实体互不重叠。
         per_combo: 每种组合生成几道题。默认 2，15 种组合共 30 道，适合先做小样本验证。
@@ -66,4 +70,6 @@ def generate_tasks(split: str, per_combo: int = 2, seed: int = 0) -> list[TaskSp
                 rng = random.Random(f"{seed}|{base_split}|{task_type.value}|{difficulty}|{index}")
                 phrase_rng = random.Random(f"{seed}|{split}|{task_type.value}|{difficulty}|{index}|phrase")
                 tasks.append(generator(GenContext(rng=rng, split=split, phrase_rng=phrase_rng), index))
+    if split == "test":
+        tasks.extend(generate_paired_tasks(per_combo=per_combo, seed=seed))
     return tasks

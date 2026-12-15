@@ -28,6 +28,12 @@ def train_tasks():
     return generate_tasks("train", per_combo=2)
 
 
+@pytest.fixture(scope="module")
+def test_split_tasks():
+    """独立测试集的 30 道题（每种组合 2 道），整个模块共用。"""
+    return generate_tasks("test", per_combo=2)
+
+
 def of_type(tasks, task_type):
     """筛出某一类任务。"""
     return [task for task in tasks if task.task_type is task_type]
@@ -102,12 +108,14 @@ def test_unknown_split_is_rejected():
 
 
 def test_eval_unseen_uses_only_unseen_phrases():
-    """eval_unseen 只能用没见过的说法，其余划分只能用训练时见过的。"""
+    """eval_unseen 只能用没见过的说法，test 用第三套，其余划分用训练时见过的。"""
     seen = ["说法一", "说法二"]
     unseen = ["说法三", "说法四"]
-    assert user_phrases(seen, unseen, "train") == seen
-    assert user_phrases(seen, unseen, "eval") == seen
-    assert user_phrases(seen, unseen, "eval_unseen") == unseen
+    test = ["说法五", "说法六"]
+    assert user_phrases(seen, unseen, test, "train") == seen
+    assert user_phrases(seen, unseen, test, "eval") == seen
+    assert user_phrases(seen, unseen, test, "eval_unseen") == unseen
+    assert user_phrases(seen, unseen, test, "test") == test
 
 
 def test_eval_unseen_shares_entity_ranges_with_eval():
@@ -141,6 +149,76 @@ def test_eval_unseen_has_the_same_structure_as_eval():
     assert [(task.task_type, task.difficulty) for task in evaluation] == [
         (task.task_type, task.difficulty) for task in unseen
     ]
+
+
+# --- 独立测试集 ---------------------------------------------------------------
+
+
+def _skeleton(message: str) -> str:
+    """话术骨架：把订单号换成占位符，只留说法本身。"""
+    return re.sub(r"ORD-\d+", "<订单号>", message)
+
+
+def test_test_split_uses_its_own_phrases():
+    """独立测试集的话术骨架不能和 train / eval / eval_unseen 重复。
+
+    测试集是最终评测，实体和话术都不能参与过选模型——话术骨架相同就等于没换说法。
+    """
+
+    def skeletons(split: str) -> set[tuple[str, int, str]]:
+        return {
+            (task.task_type.value, task.difficulty, _skeleton(task.user_message))
+            for task in generate_tasks(split, per_combo=10)
+        }
+
+    others = skeletons("train") | skeletons("eval") | skeletons("eval_unseen")
+    assert not (skeletons("test") & others)
+
+
+def test_test_split_has_its_own_entities():
+    """测试集的订单号、日期、商品都不能和别的划分重叠。"""
+    assert ORDER_ID_RANGES["test"][0] > ORDER_ID_RANGES["heldout"][1]
+    assert DATE_RANGES["test"][0] > DATE_RANGES["heldout"][1]
+
+    names = [
+        name
+        for split in ("train", "eval", "heldout", "test")
+        for names in PRODUCT_POOLS[split].values()
+        for name in names
+    ]
+    assert len(set(names)) == len(names)
+
+    def orders(split: str) -> set[str]:
+        return {order_id for task in generate_tasks(split, per_combo=10) for order_id in task.db.orders}
+
+    assert not (orders("test") & (orders("train") | orders("eval") | orders("heldout")))
+
+
+# --- 配对题 -------------------------------------------------------------------
+
+
+def test_paired_tasks_differ_only_in_the_delivery_date():
+    """配对题：同一个订单、同一句说法，只差签收天数，正确的做法相反。"""
+    pairs = [task for task in generate_tasks("test", per_combo=3) if task.task_id.startswith("paired_")]
+    assert len(pairs) == 6  # 3 对，每对两道
+
+    for first, second in zip(pairs[::2], pairs[1::2]):
+        assert first.user_message == second.user_message
+        order_a = next(iter(first.db.orders.values()))
+        order_b = next(iter(second.db.orders.values()))
+        # 除了签收日期，订单的其余字段必须一模一样。
+        assert order_a.model_dump(exclude={"delivered_at"}) == order_b.model_dump(exclude={"delivered_at"})
+        assert order_a.delivered_at != order_b.delivered_at
+        # 一道该退款，一道绝不能退。
+        assert (first.expected_refunds != {}) != (second.expected_refunds != {})
+
+
+def test_paired_task_ids_do_not_leak_the_answer():
+    """编号末尾的 a / b 不能透露哪道该退款——随机决定，否则分析时会带着答案看结果。"""
+    pairs = [task for task in generate_tasks("test", per_combo=20) if task.task_id.startswith("paired_")]
+    refundable = [task.task_id.endswith("_a") for task in pairs if task.expected_refunds]
+    assert refundable != [True] * len(refundable)
+    assert refundable != [False] * len(refundable)
 
 
 def test_eval_unseen_phrases_never_appear_in_training():
@@ -265,33 +343,47 @@ def test_expected_state_references_existing_orders(train_tasks):
 # --- 自洽性：标准答案必须跑得通 -----------------------------------------------
 
 
+def assert_self_consistent(task) -> None:
+    """重放标准答案，验证三件事：调用成功情况符合预期、终态符合期望、任务正常结束。"""
+    trajectory, env = replay(task)
+
+    # 1. 预期失败的调用确实失败了，必需调用确实成功了，且参数对得上。
+    failed = [record for record in trajectory.tool_calls if not record.result.ok]
+    succeeded = [record for record in trajectory.tool_calls if record.result.ok]
+    assert len(failed) == len(task.expected_failed_calls), task.task_id
+    assert len(succeeded) == len(task.required_calls), task.task_id
+    for record, spec in zip(succeeded, task.required_calls):
+        assert record.name == spec.tool
+        if spec.order_id is not None:
+            assert record.arguments.get("order_id") == spec.order_id
+        if spec.amount is not None:
+            assert record.arguments.get("amount") == spec.amount
+
+    # 2. 终态符合期望：写进 expected_orders 的订单变成指定状态，其余保持不变。
+    for order_id, order in task.db.orders.items():
+        expected_status = task.expected_orders.get(order_id, order.status)
+        assert env.db.orders[order_id].status is expected_status, task.task_id
+    assert {order_id: refund.amount for order_id, refund in env.db.refunds.items()} == task.expected_refunds
+
+    # 3. 任务正常结束，而不是耗尽轮数。
+    assert trajectory.stopped_reason == "final_reply", task.task_id
+
+
 @pytest.mark.parametrize("task_type", list(TaskType))
 @pytest.mark.parametrize("difficulty", [1, 2, 3])
 def test_every_task_is_self_consistent(train_tasks, task_type, difficulty):
-    """重放标准答案，验证三件事：调用成功情况符合预期、终态符合期望、任务正常结束。"""
+    """训练题自洽：标准答案跑不通的题，训练出来的模型会学到错误行为。"""
     tasks = [task for task in train_tasks if task.task_type is task_type and task.difficulty == difficulty]
     assert tasks
-
     for task in tasks:
-        trajectory, env = replay(task)
+        assert_self_consistent(task)
 
-        # 1. 预期失败的调用确实失败了，必需调用确实成功了，且参数对得上。
-        failed = [record for record in trajectory.tool_calls if not record.result.ok]
-        succeeded = [record for record in trajectory.tool_calls if record.result.ok]
-        assert len(failed) == len(task.expected_failed_calls), task.task_id
-        assert len(succeeded) == len(task.required_calls), task.task_id
-        for record, spec in zip(succeeded, task.required_calls):
-            assert record.name == spec.tool
-            if spec.order_id is not None:
-                assert record.arguments.get("order_id") == spec.order_id
-            if spec.amount is not None:
-                assert record.arguments.get("amount") == spec.amount
 
-        # 2. 终态符合期望：写进 expected_orders 的订单变成指定状态，其余保持不变。
-        for order_id, order in task.db.orders.items():
-            expected_status = task.expected_orders.get(order_id, order.status)
-            assert env.db.orders[order_id].status is expected_status, task.task_id
-        assert {order_id: refund.amount for order_id, refund in env.db.refunds.items()} == task.expected_refunds
-
-        # 3. 任务正常结束，而不是耗尽轮数。
-        assert trajectory.stopped_reason == "final_reply", task.task_id
+@pytest.mark.parametrize("task_type", list(TaskType))
+@pytest.mark.parametrize("difficulty", [1, 2, 3])
+def test_every_test_split_task_is_self_consistent(test_split_tasks, task_type, difficulty):
+    """独立测试集也要自洽：标准答案跑不通的题，测出来的分数没有意义。"""
+    tasks = [task for task in test_split_tasks if task.task_type is task_type and task.difficulty == difficulty]
+    assert tasks
+    for task in tasks:
+        assert_self_consistent(task)

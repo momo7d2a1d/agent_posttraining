@@ -11,12 +11,14 @@
 这里只负责电商场景特有的两块——终态检查和策略违规。
 """
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from sandbox import Database, OrderStatus, Sandbox, ToolCallRecord, Trajectory
 from tasks import TaskSpec, TaskType
 
 from .calls import call_metrics
+from .groups import phrasing_skeleton, policy_tags, tool_set
+from .reply import check_reply
 
 # --- 失败原因代码 -------------------------------------------------------------
 NOT_FINISHED = "not_finished"  # 跑满轮数还没给出最终回复
@@ -57,6 +59,16 @@ class TaskResult(BaseModel):
 
     policy_violations: list[str]  # 违反的策略规则代码
     asked_before_tools: bool  # 第一次调工具之前是否已经问过用户
+    # 「模型问了」和「用户给了」分开记：前者是模型的行为，后者是环境的结果。
+    hidden_slots: int = 0  # 任务里的隐藏槽位数
+    asked_slots: list[str] = Field(default_factory=list)  # 模型在第一次调工具之前问到的槽位
+    revealed_slots: list[str] = Field(default_factory=list)  # 用户在第一次调工具之前给出的槽位
+    # 末句回复和实际结果不一致的规则代码；不影响 success，只进回复一致率和端到端成功率。
+    reply_violations: list[str] = Field(default_factory=list)
+    # 分组元数据：独立测试集要按说法、工具组合、政策分组报告（任务结构用类型 × 难度）。
+    phrasing: str = ""  # 用户话术骨架，订单号 / 预订号已换成占位符
+    tool_set: str = ""  # 这道题标注里出现过的工具
+    policy_tags: list[str] = Field(default_factory=list)  # 这道题考的政策规则
     stopped_reason: str  # 结束原因：final_reply 或 max_turns
     turns: int  # 模型被调用了几轮
 
@@ -187,6 +199,13 @@ def evaluate(task: TaskSpec, trajectory: Trajectory, db: Database) -> TaskResult
         redundant_calls=metrics.redundant_calls,
         policy_violations=_policy_violations(task, records),
         asked_before_tools=metrics.asked_before_tools,
+        hidden_slots=metrics.hidden_slots,
+        asked_slots=metrics.asked_slots,
+        revealed_slots=metrics.revealed_slots,
+        reply_violations=check_reply(trajectory.messages, trajectory.final_reply),
+        phrasing=phrasing_skeleton(task.user_message),
+        tool_set=tool_set(task),
+        policy_tags=policy_tags(task),
         stopped_reason=trajectory.stopped_reason,
         turns=trajectory.turns,
     )
@@ -200,10 +219,19 @@ def _rates(results: list[TaskResult]) -> dict:
 
     没有必需调用的任务（无须调用类）这两项是 None，不是 0.0——分母为 0 时写成 0.0
     会被读成「模型全错」，实际是「这道题不考这个」。
+
+    ``asked_slot_rate`` 和 ``revealed_slot_rate`` 分母是隐藏槽位总数：前者是模型问到的比例，
+    后者是用户给出的比例。两个数差得远，说明模拟器没听懂模型的话（环境的问题），
+    而不是模型该问不问。
+
+    ``reply_consistency_rate`` 是末句回复和实际结果一致的题占比（没给出末句回复的题算不一致）。
+    ``end_to_end_rate`` 要求三件事同时成立：结构化执行通过、没有策略违规、答复一致——
+    分项仍然单独报，这个数只是把「把任务做对」完整地算一遍。
     """
     total = len(results)
     required_total = sum(item.required_total for item in results)
     calls = sum(item.total_calls for item in results)
+    hidden = sum(item.hidden_slots for item in results)
     return {
         "n_tasks": total,
         "task_success_rate": sum(item.success for item in results) / total,
@@ -212,22 +240,31 @@ def _rates(results: list[TaskResult]) -> dict:
         "irrelevant_call_rate": sum(item.irrelevant_calls for item in results) / calls if calls else 0.0,
         "redundant_call_rate": sum(item.redundant_calls for item in results) / calls if calls else 0.0,
         "policy_violation_rate": sum(1 for item in results if item.policy_violations) / total,
+        "asked_slot_rate": sum(len(item.asked_slots) for item in results) / hidden if hidden else None,
+        "revealed_slot_rate": sum(len(item.revealed_slots) for item in results) / hidden if hidden else None,
+        "reply_consistency_rate": sum(1 for item in results if not item.reply_violations) / total,
+        "end_to_end_rate": sum(
+            1 for item in results if item.success and not item.policy_violations and not item.reply_violations
+        )
+        / total,
         "finished_rate": sum(1 for item in results if item.stopped_reason == "final_reply") / total,
         "avg_turns": sum(item.turns for item in results) / total,
     }
 
 
 def aggregate(results: list[TaskResult]) -> dict:
-    """汇总全部结果，并按任务类型、难度分组。
+    """汇总全部结果，并按任务类型、难度、任务结构、说法、工具组合、政策分组。
 
-    分组是为了后面的分析：哪类任务最难、哪个难度提升最小，一眼就能看出来。
+    分组是为了后面的分析：哪类任务最难、哪个难度提升最小、哪种说法最容易翻车，
+    一眼就能看出来。独立测试集要求按后四个维度报告，所以每个维度各出一张表。
 
     Args:
         results: 逐题结果。
 
     Returns:
-        指标表。除了总体指标，还有 ``by_type``、``by_difficulty`` 两个分组指标表。
-        空输入返回空字典。
+        指标表。除了总体指标，还有 ``by_type``、``by_difficulty``、``by_structure``、
+        ``by_phrasing``、``by_tool_set``、``by_policy`` 六张分组指标表。
+        按政策分组时各组会重叠（一道题可以考好几条规则）。空输入返回空字典。
     """
     if not results:
         return {}
@@ -245,5 +282,25 @@ def aggregate(results: list[TaskResult]) -> dict:
         difficulty: _rates([item for item in results if item.difficulty == difficulty])
         for difficulty in (1, 2, 3)
         if any(item.difficulty == difficulty for item in results)
+    }
+    summary["by_structure"] = {
+        f"{task_type.value}_d{difficulty}": _rates(
+            [item for item in results if item.task_type is task_type and item.difficulty == difficulty]
+        )
+        for task_type in TaskType
+        for difficulty in (1, 2, 3)
+        if any(item.task_type is task_type and item.difficulty == difficulty for item in results)
+    }
+    summary["by_phrasing"] = {
+        phrasing: _rates([item for item in results if item.phrasing == phrasing])
+        for phrasing in sorted({item.phrasing for item in results})
+    }
+    summary["by_tool_set"] = {
+        signature: _rates([item for item in results if item.tool_set == signature])
+        for signature in sorted({item.tool_set for item in results})
+    }
+    summary["by_policy"] = {
+        tag: _rates([item for item in results if tag in item.policy_tags])
+        for tag in sorted({tag for item in results for tag in item.policy_tags})
     }
     return summary

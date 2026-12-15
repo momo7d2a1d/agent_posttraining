@@ -7,8 +7,10 @@
 
 from datetime import date
 
+import pytest
+
 from sandbox import Database
-from tasks import HiddenInfo, TaskSpec, TaskType, is_asking, make_user_simulator
+from tasks import HiddenInfo, TaskSpec, TaskType, generate_tasks, is_asking, make_user_simulator
 
 ORDER_INFO = HiddenInfo(
     slot="order_id",
@@ -63,6 +65,19 @@ def test_is_asking_rejects_statements():
     """陈述句不能被当成提问，否则模型随便说句话就能套出信息。"""
     assert is_asking("好的，我帮您查一下。") is False
     assert is_asking("您的订单已取消。") is False
+
+
+def test_request_without_question_mark_counts_as_asking():
+    """请求式句子也算提问：「请提供您的订单号。」既没问号也没疑问词。"""
+    assert is_asking("请提供您的订单号。") is True
+    assert is_asking("麻烦告诉我订单号。") is True
+    assert is_asking("麻烦提供一下订单编号。") is True
+
+
+def test_adding_request_verbs_did_not_loosen_statements():
+    """加了请求动词之后，陈述句仍然不算提问——只认带「请 / 麻烦」的那个动词。"""
+    assert is_asking("我无法提供订单号。") is False
+    assert is_asking("请稍等，我帮您查一下。") is False
 
 
 def test_is_asking_handles_empty_message():
@@ -143,3 +158,36 @@ def test_task_without_hidden_info_never_answers():
     """没有隐藏信息的任务（比如政策咨询），模拟器永远不回答。"""
     simulator = make_user_simulator(make_task([]))
     assert ask(simulator, "请问您的订单号是多少？") is None
+
+
+# --- 真实任务上的自然语言正反例 -----------------------------------------------
+# 上面那些用例用的是手写的最小任务，触发词也是手写的。
+# 报告里那两个反例（裸的「订单」、没打问号的请求句）只有在生成器造出来的真任务上才复现得出来，
+# 所以这里用真任务再测一遍——生成器哪天把裸词加回去，这里会红。
+
+
+def real_task(difficulty: int) -> TaskSpec:
+    """取一道真实生成的信息缺失题。"""
+    return next(
+        task
+        for task in generate_tasks("eval", per_combo=1)
+        if task.task_type is TaskType.MISSING_INFO and task.difficulty == difficulty
+    )
+
+
+@pytest.mark.parametrize("phrase", ["今天天气怎么样？", "您对订单的包装满意吗？", "订单的物流到哪了？"])
+def test_unrelated_questions_never_reveal_the_order_id(phrase):
+    """无关提问一句都不能套出订单号——哪怕句子里带着「订单」两个字。"""
+    task = real_task(1)
+    answer = ask(make_user_simulator(task), phrase)
+    assert answer is None or task.hidden_info[0].value not in answer
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    ["请问您的订单号是多少？", "请提供您的订单号。", "麻烦告诉我订单号。", "您要取消的是哪一笔订单？"],
+)
+def test_proper_requests_reveal_the_order_id(phrase):
+    """正经问订单号的说法都要给信息，包括没打问号的请求式句子。"""
+    task = real_task(1)
+    assert ask(make_user_simulator(task), phrase) == task.hidden_info[0].answer

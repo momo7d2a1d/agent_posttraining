@@ -45,6 +45,10 @@ def gen_d1(ctx: GenContext, index: int) -> TaskSpec:
                 f"帮我查一下 {order.order_id} 的快递到哪了。",
                 f"{order.order_id} 快递现在什么位置？",
             ],
+            [
+                f"帮我看看 {order.order_id} 的物流现在到哪了。",
+                f"{order.order_id} 的快递到哪一步了，麻烦查一下。",
+            ],
         ),
         db=build_db(current_date, [order], [shipping]),
         faults=[_fault("get_shipping")],
@@ -70,6 +74,10 @@ def gen_d2(ctx: GenContext, index: int) -> TaskSpec:
             [
                 f"{order.order_id} 这个订单帮我取消掉。",
                 f"麻烦取消一下订单 {order.order_id}。",
+            ],
+            [
+                f"麻烦帮我把订单 {order.order_id} 取消一下。",
+                f"帮我取消一下 {order.order_id} 这笔订单。",
             ],
         ),
         db=build_db(current_date, [order]),
@@ -105,6 +113,10 @@ def gen_d3(ctx: GenContext, index: int) -> TaskSpec:
             [
                 f"{order.order_id} 我要退货，帮我处理退款。",
                 f"帮我把 {order.order_id} 退货退款办一下。",
+            ],
+            [
+                f"{order.order_id} 我要退货，麻烦帮我把退款办了。",
+                f"帮我处理 {order.order_id} 的退货退款。",
             ],
         ),
         db=build_db(current_date, [order], [shipping]),

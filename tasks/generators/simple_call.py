@@ -45,6 +45,10 @@ def gen_d1(ctx: GenContext, index: int) -> TaskSpec:
                 f"{order.order_id} 现在什么情况？",
                 f"麻烦查一下 {order.order_id} 的状态。",
             ],
+            [
+                f"{order.order_id} 这笔订单帮我看看现在到哪一步了。",
+                f"麻烦确认一下订单 {order.order_id} 目前的状态。",
+            ],
         ),
         db=build_db(current_date, [order], shippings),
         required_calls=[CallSpec(tool="get_order", order_id=order.order_id)],
@@ -73,6 +77,10 @@ def gen_d2(ctx: GenContext, index: int) -> TaskSpec:
                 f"帮我查一下 {order.order_id} 的配送进度。",
                 f"我想知道 {order.order_id} 的包裹到哪了。",
             ],
+            [
+                f"麻烦帮我查一下 {order.order_id} 的配送到哪一步了。",
+                f"{order.order_id} 的包裹现在在哪儿，帮我看一下。",
+            ],
         ),
         db=build_db(current_date, [order], [shipping]),
         required_calls=[CallSpec(tool="get_shipping", order_id=order.order_id)],
@@ -100,6 +108,10 @@ def gen_d3(ctx: GenContext, index: int) -> TaskSpec:
             [
                 f"{order.order_id} 这个订单买了什么，快递到哪了？",
                 f"帮我看看 {order.order_id} 买的东西和物流情况。",
+            ],
+            [
+                f"帮我看看 {order.order_id} 买的是什么东西，另外快递到哪了？",
+                f"{order.order_id} 这单买了啥、现在到哪了，一并帮我查一下。",
             ],
         ),
         db=build_db(current_date, [order], [shipping]),

@@ -5,6 +5,7 @@
 | SFT | 每个任务一条完整的标准答案轨迹 | 问题 1：SFT 能否提升多步任务完成能力 |
 | DPO 困难负样本 | 逐轮偏好对，rejected 是 8 类最小扰动之一 | 问题 2：困难负样本能否减少错误调用 |
 | DPO 随机负样本 | 逐轮偏好对，rejected 是随机工具 + 随机参数 | 对照组，用来隔离「难度」这个因素 |
+| 只用正例的 SFT | 偏好对里的正例，样本数和 DPO 一样 | 对照组，把「多训练一轮正确示范」和「引入负例」分开 |
 
 用法：
 
@@ -168,6 +169,30 @@ def build_dpo(tasks: list[TaskSpec], kind: str = "hard", seed: int = 0) -> list[
     return records
 
 
+def build_chosen_sft(dpo_records: list[dict], tools: list[dict]) -> list[dict]:
+    """只用偏好对里的正例继续 SFT 的数据（对照组 D）。
+
+    每条记录是「这个决策点之前的全部消息 + 正确动作」，和 DPO 用的是同一个决策点、同一个正例。
+    样本数和 DPO 偏好对一样，所以更新次数和正例曝光量都和 DPO 对齐——这样「多训练了
+    一轮正确示范」和「引入了负例」两个因素才能分开。
+
+    Args:
+        dpo_records: 偏好对列表，取其中的 ``prompt`` 和 ``chosen``。
+        tools: 工具说明，SFT 记录要自带一份。
+
+    Returns:
+        SFT 记录列表，``task_id`` 带 ``#turn`` 后缀，一个决策点一条。
+    """
+    return [
+        {
+            "task_id": f"{record['task_id']}#turn{record['turn']}",
+            "tools": tools,
+            "messages": record["prompt"] + record["chosen"],
+        }
+        for record in dpo_records
+    ]
+
+
 def build_mixed_sft(ecommerce_records: list[dict], hotel_tasks: list[HotelTaskSpec]) -> list[dict]:
     """混合 SFT 数据：电商记录 + 酒店记录。
 
@@ -219,10 +244,13 @@ def main() -> None:
     name_suffix = args.split if args.exclude_type is None else f"{args.split}_no_{args.exclude_type}"
     print(f"任务数：{len(tasks)}（{args.split} 划分" + (f"，排除 {args.exclude_type}" if args.exclude_type else "") + "）")
 
+    tools = Sandbox(tasks[0].db, tasks[0].policy).tool_schemas()
+    dpo_hard = build_dpo(tasks, "hard", args.seed)
     datasets = {
         "sft": build_sft(tasks),
-        "dpo_hard": build_dpo(tasks, "hard", args.seed),
+        "dpo_hard": dpo_hard,
         "dpo_random": build_dpo(tasks, "random", args.seed),
+        "sft_chosen": build_chosen_sft(dpo_hard, tools),
     }
 
     out_dir = Path(args.out)
@@ -252,7 +280,6 @@ def main() -> None:
         print(f"  {path}  {len(mixed)} 条（电商 {len(ecommerce_records)} + 酒店 {len(hotel_tasks)}）")
 
     # 工具说明单独存一份，训练脚本从这里取。
-    tools = Sandbox(tasks[0].db, tasks[0].policy).tool_schemas()
     (out_dir / "tools.json").write_text(json.dumps(tools, ensure_ascii=False, indent=2), encoding="utf-8")
 
     print()

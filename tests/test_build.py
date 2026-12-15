@@ -14,11 +14,11 @@ import json
 
 import pytest
 
-from datagen import build_dpo, build_mixed_sft, build_sft, simulate_with_action
+from datagen import build_chosen_sft, build_dpo, build_mixed_sft, build_sft, simulate_with_action
 from datagen.negatives import HARD_NEGATIVES
 from eval import TaskResult, evaluate, evaluate_hotel
 from hotel import HOTEL_TOOLS, build_hotel_oracle_trajectory, generate_hotel_tasks
-from sandbox import ECOMMERCE_TOOLS
+from sandbox import ECOMMERCE_TOOLS, Sandbox
 from tasks import generate_tasks
 from tasks.oracle import build_oracle_trajectory
 
@@ -152,3 +152,20 @@ def test_records_survive_json_round_trip(tasks):
     """数据要能存成 JSON 再读回来。"""
     for record in build_sft(tasks)[:3] + build_dpo(tasks, "hard")[:3]:
         assert json.loads(json.dumps(record, ensure_ascii=False)) == record
+
+
+def test_chosen_sft_matches_the_dpo_decision_points(tasks):
+    """只用正例的 SFT 数据：样本数和 DPO 偏好对一样，每条是「之前的消息 + 正确动作」。
+
+    样本数一样，更新次数和正例曝光量才和 DPO 对齐，「多训练」和「引入负例」才能分开。
+    """
+    pairs = build_dpo(tasks, "hard")
+    tools = Sandbox(tasks[0].db, tasks[0].policy).tool_schemas()
+    records = build_chosen_sft(pairs, tools)
+
+    assert len(records) == len(pairs)
+    for record, pair in zip(records, pairs):
+        assert record["messages"] == pair["prompt"] + pair["chosen"]
+        assert record["tools"] == tools
+    # 一个决策点一条：编号带轮次，同一题的不同轮次不会撞在一起。
+    assert len({record["task_id"] for record in records}) == len({f"{p['task_id']}#turn{p['turn']}" for p in pairs})

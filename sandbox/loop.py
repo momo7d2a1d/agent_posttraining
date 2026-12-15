@@ -99,6 +99,7 @@ def run_episode(
     user_message: str,
     max_turns: int = 8,
     user_simulator: UserSimulator | None = None,
+    few_shot: list[dict] | None = None,
 ) -> Trajectory:
     """跑完一个任务，返回完整轨迹。
 
@@ -116,21 +117,27 @@ def run_episode(
         user_message: 用户的初始诉求。
         max_turns: 模型最多被调用几轮。8 够覆盖「查订单 → 判断 → 操作 → 回复」这类任务。
         user_simulator: 用户模拟器，不传则模型一开口说话就算结束。
+        few_shot: 夹在系统提示词和用户诉求之间的完整示例，少示例基线用。
+            模型看得到它们，但返回的轨迹里不含——评估器扫消息列表时会把示例里的追问和
+            写操作当成模型自己的行为，判出来的结果就错了。
 
     Returns:
         Trajectory，结束原因记录在 stopped_reason 里。
     """
-    messages = [
+    prefix = [
         {"role": "system", "content": system_prompt},
+        *(few_shot or []),
         {"role": "user", "content": user_message},
     ]
+    # 模型看到的上下文带着少示例；记下来的轨迹不带（见 run_episode 的说明）。
+    context = list(prefix)
     records: list[ToolCallRecord] = []
     final_reply: str | None = None
     stopped_reason = "max_turns"
     turns = 0
 
     for turns in range(1, max_turns + 1):
-        output = model(messages, env.tool_schemas())
+        output = model(context, env.tool_schemas())
 
         # 把模型输出转成 assistant 消息。工具调用的参数要序列化成 JSON 字符串，
         # 这是 OpenAI 消息格式的要求，Qwen3 的 chat template 也按这个格式解析。
@@ -147,23 +154,23 @@ def run_episode(
                 }
                 for call in output.tool_calls
             ]
-        messages.append(assistant_message)
+        context.append(assistant_message)
 
         if not output.tool_calls:
             # 模型没有调工具，说明它在跟用户说话。交给用户模拟器决定要不要继续。
-            reply = user_simulator(messages) if user_simulator is not None else None
+            reply = user_simulator(context) if user_simulator is not None else None
             if reply is None:
                 stopped_reason = "final_reply"
                 final_reply = output.content
                 break
-            messages.append({"role": "user", "content": reply})
+            context.append({"role": "user", "content": reply})
             continue
 
         # 模型可能在一轮里提出多个工具调用，逐个执行并回填。
         for call in output.tool_calls:
             result = env.execute(call.name, call.arguments)
             records.append(ToolCallRecord(turn=turns, name=call.name, arguments=call.arguments, result=result))
-            messages.append(
+            context.append(
                 {
                     "role": "tool",
                     "name": call.name,
@@ -174,7 +181,7 @@ def run_episode(
 
     # 循环正常走完说明用完了轮数，stopped_reason 保持 max_turns，final_reply 保持 None。
     return Trajectory(
-        messages=messages,
+        messages=[prefix[0], prefix[-1]] + context[len(prefix) :],
         tool_calls=records,
         final_reply=final_reply,
         stopped_reason=stopped_reason,

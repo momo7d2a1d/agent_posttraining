@@ -27,10 +27,43 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import torch
 
 from eval import run_tasks, summarize
-from hotel import generate_hotel_tasks
+from hotel import build_hotel_oracle_trajectory, generate_hotel_tasks
 from model.qwen import QwenModel
-from tasks import generate_tasks
+from tasks import TaskType, generate_tasks
 from tasks.generators.common import SPLITS
+from tasks.oracle import build_oracle_trajectory
+
+# 少示例基线用的示例：每种任务类型一条，按这个顺序取前 N 条，保证五类任务都能示范到。
+FEW_SHOT_COMBOS = (
+    (TaskType.SIMPLE_CALL, 1),
+    (TaskType.CONDITIONAL_BRANCH, 2),
+    (TaskType.MISSING_INFO, 1),
+    (TaskType.NO_CALL_NEEDED, 1),
+    (TaskType.ERROR_RECOVERY, 2),
+)
+
+
+def build_few_shot(scenario: str, count: int) -> list[dict]:
+    """从训练划分里挑几条完整示例，去掉系统提示词后拼成少示例上下文。
+
+    示例和评测题来自不同划分，实体不重叠。模型看得到这些示例，但评测用的轨迹里不含它们
+    （见 ``run_episode`` 的说明），所以评估器不会把示例里的行为算到模型头上。
+    """
+    if count <= 0:
+        return []
+    if scenario == "hotel":
+        tasks = generate_hotel_tasks("train", per_combo=1)
+        build = build_hotel_oracle_trajectory
+    else:
+        tasks = generate_tasks("train", per_combo=1)
+        build = build_oracle_trajectory
+
+    examples: list[dict] = []
+    for task_type, difficulty in FEW_SHOT_COMBOS[:count]:
+        task = next(item for item in tasks if item.task_type is task_type and item.difficulty == difficulty)
+        trajectory, _ = build(task)
+        examples.extend(message for message in trajectory.messages if message["role"] != "system")
+    return examples
 
 # 指标在结果里的键名 -> 打印时的中文名，以及怎么格式化。
 METRIC_LABELS = [
@@ -143,11 +176,16 @@ def main() -> None:
     parser.add_argument("--dtype", default=None, help="权重精度：float32、bfloat16 或 float16；不填用默认值")
     parser.add_argument("--max-new-tokens", type=int, default=512, help="单轮最多生成多少 token")
     parser.add_argument("--out", default=None, help="输出目录，保存 metrics.json 和 trajectories.jsonl")
+    parser.add_argument("--few-shot", type=int, default=0, help="少示例基线：提示词里夹几条完整示例，0 表示不用")
     args = parser.parse_args()
 
     generate = generate_hotel_tasks if args.scenario == "hotel" else generate_tasks
     tasks = take_sample(generate(args.split, per_combo=args.per_combo, seed=args.seed), args.limit)
     print(f"场景：{args.scenario}    评测集：{args.split}，共 {len(tasks)} 道题")
+
+    few_shot = build_few_shot(args.scenario, args.few_shot)
+    if few_shot:
+        print(f"少示例基线：{args.few_shot} 条示例，共 {len(few_shot)} 条消息")
 
     dtype = getattr(torch, args.dtype) if args.dtype else None
     print(f"加载模型：{args.model_path}（device={args.device}, dtype={args.dtype or '默认'}）", flush=True)
@@ -171,7 +209,7 @@ def main() -> None:
 
     save_path = Path(args.out) / "trajectories.jsonl" if args.out else None
     # 模型是无状态的，所有题目共用同一个实例；工厂函数每道题都返回它。
-    results = run_tasks(lambda task: model, tasks, save_path=save_path, on_result=on_result)
+    results = run_tasks(lambda task: model, tasks, save_path=save_path, on_result=on_result, few_shot=few_shot)
 
     summary = summarize(results)
     summary["malformed_tool_calls"] = model.malformed_blocks
@@ -191,6 +229,7 @@ def main() -> None:
             # （仓库里 sft / sft_v2 / sft_v3 这几份指标就是这么来的）。
             "adapter": args.adapter,
             "sft_adapter": args.sft_adapter,
+            "few_shot": args.few_shot,
         }
         (out_dir / "metrics.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
         print(f"\n结果已保存到 {out_dir}")

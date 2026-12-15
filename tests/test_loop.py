@@ -59,6 +59,29 @@ def test_three_step_trajectory_cancels_order(env):
     assert json.loads(traj.messages[4]["tool_calls"][0]["function"]["arguments"]) == {"order_id": "ORD-10001"}
 
 
+def test_few_shot_reaches_the_model_but_not_the_trajectory(env):
+    """少示例基线：示例夹在系统提示词和用户诉求之间给模型看，轨迹里不留。
+
+    轨迹里留着示例的话，评估器扫消息列表时会把示例里的追问和写操作当成模型自己的行为。
+    """
+    seen = []
+
+    def model(messages, tools):
+        seen.append(list(messages))
+        return ModelOutput(content="好的。")
+
+    examples = [
+        {"role": "user", "content": "示例诉求"},
+        {"role": "assistant", "content": "示例回复"},
+    ]
+    traj = run_episode(env, model, SYSTEM, "真正的诉求", few_shot=examples)
+
+    assert seen[0][1:3] == examples
+    assert [message["role"] for message in traj.messages] == ["system", "user", "assistant"]
+    assert traj.messages[1]["content"] == "真正的诉求"
+    assert traj.final_reply == "好的。"
+
+
 def test_model_receives_tool_schemas(env):
     """每一轮都必须把 5 个工具的说明交给模型，否则模型无从知道能调什么。"""
     model = ScriptedModel([ModelOutput(content="您好")])

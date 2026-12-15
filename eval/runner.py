@@ -19,7 +19,7 @@ from .metrics import TaskResult, aggregate, evaluate
 Task = TaskSpec | HotelTaskSpec
 
 
-def run_task(model: ModelFn, task: Task) -> tuple[TaskResult, Trajectory]:
+def run_task(model: ModelFn, task: Task, few_shot: list[dict] | None = None) -> tuple[TaskResult, Trajectory]:
     """在一道题上跑一遍模型。
 
     每道题都新建一个环境，所以任务之间状态不会串。
@@ -27,6 +27,7 @@ def run_task(model: ModelFn, task: Task) -> tuple[TaskResult, Trajectory]:
     Args:
         model: 模型适配器，必须是无状态的（不记住上一道题的任何东西）。
         task: 任务，电商或酒店。
+        few_shot: 夹在系统提示词和用户诉求之间的完整示例，少示例基线用。
 
     Returns:
         (评估结果, 完整轨迹)。轨迹留给错误分析用。
@@ -48,6 +49,7 @@ def run_task(model: ModelFn, task: Task) -> tuple[TaskResult, Trajectory]:
         task.user_message,
         max_turns=task.max_turns,
         user_simulator=simulator,
+        few_shot=few_shot,
     )
     return scorer(task, trajectory, env.db), trajectory
 
@@ -57,6 +59,7 @@ def run_tasks(
     tasks: list[Task],
     save_path: str | Path | None = None,
     on_result: Callable[[Task, TaskResult], None] | None = None,
+    few_shot: list[dict] | None = None,
 ) -> list[TaskResult]:
     """批量跑任务。
 
@@ -68,6 +71,7 @@ def run_tasks(
         tasks: 任务列表，电商和酒店任务可以混在一起。
         save_path: 可选。把每道题的结果和完整轨迹存成 JSONL 文件，供错误分析用。
         on_result: 可选。每跑完一道题就调用一次，用来打印进度。
+        few_shot: 可选。夹在系统提示词和用户诉求之间的完整示例，少示例基线用。
 
     Returns:
         每道题的评估结果，顺序和 tasks 一致。
@@ -75,7 +79,7 @@ def run_tasks(
     results: list[TaskResult] = []
     saved: list[dict] = []
     for task in tasks:
-        result, trajectory = run_task(make_model(task), task)
+        result, trajectory = run_task(make_model(task), task, few_shot)
         results.append(result)
         if on_result is not None:
             on_result(task, result)

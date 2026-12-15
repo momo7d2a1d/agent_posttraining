@@ -8,6 +8,10 @@
     # 完整训练
     python train/sft.py --model-path /root/autodl-tmp/Qwen3.5-2B --output checkpoints/sft
 
+    # 从已有的 adapter 出发继续训练（只用正例继续 SFT 的对照组用）
+    python train/sft.py --model-path /root/autodl-tmp/Qwen3.5-2B \
+      --sft-adapter checkpoints/sft/epoch3 --data data/sft_chosen_train.jsonl --output checkpoints/chosen
+
 训练只对模型自己生成的 token 算 loss，详见 ``train/dataset.py``。
 
 每个 epoch 结束会在输出目录下存一份 adapter（``epoch1``、``epoch2``、``epoch3``），
@@ -25,7 +29,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import torch
-from peft import LoraConfig, get_peft_model
+from peft import LoraConfig, PeftModel, get_peft_model
 from torch.utils.data import DataLoader
 from transformers import AutoModelForImageTextToText, AutoTokenizer, get_cosine_schedule_with_warmup
 
@@ -94,6 +98,7 @@ def main() -> None:
     """解析参数、训练、保存 adapter。"""
     parser = argparse.ArgumentParser(description="LoRA 监督微调")
     parser.add_argument("--model-path", required=True, help="基础模型目录")
+    parser.add_argument("--sft-adapter", default=None, help="从这个 adapter 出发继续训练：先合并进基础模型，再挂一个新 LoRA")
     parser.add_argument("--data", default="data/sft_train.jsonl", help="SFT 数据")
     parser.add_argument("--tools", default="data/tools.json", help="工具说明")
     parser.add_argument("--output", default="checkpoints/sft", help="adapter 保存目录")
@@ -126,6 +131,10 @@ def main() -> None:
         print(f"警告：{truncated} 条序列超过 {args.max_length}，会被截断", flush=True)
 
     model = AutoModelForImageTextToText.from_pretrained(args.model_path, dtype=torch.bfloat16)
+    if args.sft_adapter:
+        # 从已有 adapter 出发继续训练：先把它合并进基础模型，再挂一个新的 LoRA。
+        # 「只用正例继续 SFT」那组对照走这条路，做法和 DPO 组一致（DPO 也是合并 SFT adapter 后挂新 LoRA）。
+        model = PeftModel.from_pretrained(model, args.sft_adapter).merge_and_unload()
     model.to("cuda")
     # 训练时用不到 KV 缓存，关掉省显存。
     model.config.use_cache = False

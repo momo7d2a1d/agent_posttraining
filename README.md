@@ -82,13 +82,19 @@ python scripts/run_baseline.py --model-path $MODEL --adapter checkpoints/sft/epo
 python scripts/run_baseline.py --model-path $MODEL --adapter checkpoints/sft/epoch3 \
   --device cuda --dtype bfloat16 --scenario hotel --out reports/hotel_sft
 
-# 5. 混合数据实验：电商部分复用现成文件，只加酒店题
+# 5. 独立测试集：test 划分的实体和话术都是全新的，每种组合 20 道（两个场景各 340 题，含 20 对配对题）
+python scripts/run_baseline.py --model-path $MODEL --adapter checkpoints/sft/epoch3 \
+  --device cuda --dtype bfloat16 --split test --per-combo 20 --out reports/test_sft
+python scripts/run_baseline.py --model-path $MODEL --adapter checkpoints/sft/epoch3 \
+  --device cuda --dtype bfloat16 --scenario hotel --split test --per-combo 20 --out reports/test_hotel_sft
+
+# 6. 混合数据实验：电商部分复用现成文件，只加酒店题
 python -m datagen.build --per-combo 30 --hotel-per-combo 2 \
   --ecommerce-sft data/sft_train.jsonl --out data/mix30
 python train/sft.py --model-path $MODEL --data data/mix30/sft_mixed_train.jsonl \
   --output checkpoints/sft_mix30
 
-# 6. 重新生成报告里的三张图和 Word 版报告
+# 7. 重新生成报告里的三张图和 Word 版报告
 python scripts/make_figures.py
 python scripts/make_report_docx.py
 ```
@@ -102,22 +108,22 @@ python scripts/make_report_docx.py
 | `sandbox/` | 电商售后环境：状态、5 个工具、故障注入、多轮执行循环 |
 | `tasks/` | 题目定义、生成器、用户模拟器、系统提示词、标准答案 |
 | `hotel/` | 酒店预订场景，接口和电商刻意一致 |
-| `eval/` | 评估器、与场景无关的调用指标、批量运行器 |
+| `eval/` | 评估器、与场景无关的调用指标、答复一致性检查、分组元数据、批量运行器 |
 | `datagen/` | 训练数据构建：SFT 轨迹 + 8 类困难负样本 / 随机负样本 |
 | `train/` | LoRA SFT、DPO、数据加载与标签掩码 |
 | `model/` | Qwen3.5 适配器和工具调用解析 |
-| `scripts/` | 评测入口、画图脚本、Word 报告生成脚本 |
-| `tests/` | 242 个测试 |
+| `scripts/` | 评测入口、画图脚本、Word 报告生成脚本、盲审材料生成和比对 |
+| `tests/` | 305 个测试 |
 | `reports/` | 每次评测的指标和轨迹 |
 | `docs/` | 实验报告、图表、简历描述、运行名对照表 |
 
 ## 测试
 
 ```bash
-python -m pytest        # 242 个测试，十几秒到四十秒（取决于机器）
+python -m pytest        # 305 个测试，十几秒到四十秒（取决于机器）
 ```
 
-训练相关的两个测试文件（`test_train_dataset.py`、`test_train_dpo.py`）共 17 个测试依赖 torch 和 peft，没装时会被自动跳过，其余 225 个只需要 pydantic 和 pytest。
+训练相关的两个测试文件（`test_train_dataset.py`、`test_train_dpo.py`）共 17 个测试依赖 torch 和 peft，没装时会被自动跳过，其余 288 个只需要 pydantic 和 pytest。
 
 本机如果 torch 和 numpy 抢 OpenMP 运行库（报 `OMP: Error #15`），命令前面加 `KMP_DUPLICATE_LIB_OK=TRUE`——这是环境问题，和项目代码无关。
 
@@ -131,8 +137,7 @@ python -m pytest        # 242 个测试，十几秒到四十秒（取决于机�
 - 每个配置只跑了一次。GPU 上的训练和贪心解码都有细微的非确定性，同一配置重跑会有几个点的波动（实测 0.8B 混合数据某一档两次运行相差 8.7 个点；两次运行的成对产物没存档，只留了后一次，这个数无法复核）。趋势可信，单个数字不要过度解读。
 - 评测集只有 150 道题，0.8B 在电商场景已经饱和，区分度靠「没见过的说法」和酒店场景补上。
 - 酒店场景只做了零样本迁移和混入少量数据的修复实验，没有做「只在酒店上训练」的对照，所以「30 道酒店题就够」这个结论只在 2B 的单次实验里成立，0.8B 上混入数据的代价出现得更早。
-- 指标不检查最终回复的语义，所以「任务完成率」衡量的是结构化执行约束，不是客服回答的正确性。
-- 训练尾批的梯度会跨轮累积：`train/sft.py` 每 8 个小批量更新一次，凑不满 8 条的尾巴既不更新也不清零，会带进下一轮。混合数据三档（450 / 480 / 510 条）每轮分别剩 2 / 0 / 6 条，尾批处理不一致，所以「60 道比 30 道差」里有多少是数据量、有多少是这个细节，现有证据分不开。
-- 「先问后调」的判定还有两个漏洞：用户模拟器的触发词里有裸的「订单」（问「您对订单的包装满意吗？」也能拿到订单号），而请求式提问（「请提供您的订单号。」）又不算提问。含信息缺失题的所有运行都带着这两个偏差。
-- 没有冻结的独立测试集：评测集同时用来选模型（选 epoch、选学习率、选混合比例）和报告数字，报出来的数字带选择偏差。
+- 指标不检查最终回复的语义，所以「任务完成率」衡量的是结构化执行约束，不是客服回答的正确性。末句回复的事实一致性另有「答复事实一致率」和「端到端成功率」两个指标（2026-12-15 加，见报告 3.3），但它们也只查三条规则，同样不等于客服回答的正确性。
+- 现有 checkpoint 是用尾批梯度有 bug 的脚本训的：`train/sft.py` 每 8 个小批量更新一次，凑不满 8 条的尾巴既不更新也不清零，会带进下一轮（2026-12-15 已修，每轮末尾更新并清零）。混合数据三档（450 / 480 / 510 条）每轮分别剩 2 / 0 / 6 条，尾批处理不一致，所以「60 道比 30 道差」里有多少是数据量、有多少是这个细节，现有证据分不开；重训才能消除。
+- 独立测试集建好了但还没跑：test 划分（实体、话术全新，带配对题，两个场景各 340 题）已经能生成，现有 checkpoint 还没在上面评过；报告里的数字仍然来自参与过选模型的评测集，带选择偏差。
 - 没有外部基准。全部结论都建立在自己设计、自己生成、自己评测的题目上，「提升不是过拟合到自建环境」这个问题目前无法回答。

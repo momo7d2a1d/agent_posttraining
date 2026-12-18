@@ -84,6 +84,44 @@
 0.8B 的 SFT adapter 用的也是 `epoch3`，但这一条没能像 2B 那样认出来——0.8B 在电商上三个 epoch
 都是 100.0%，分不出来。
 
+## 六组对照的 30 次评测（2026-12-18）
+
+C~F 每组 3 个种子，D、E、F 共用同一种子的 C 权重（`checkpoints/sft_seed<N>/epoch3`）；A、B 不训练。
+训练数据是重新生成的 `data_stage3/`，不是仓库里存档的那份。配对检验和结论见报告 4.7。
+
+| 运行名 | 组 | 种子 | 划分 | 完成率 | adapter | sft_adapter |
+|---|---|---|---|---|---|---|
+| `g_a_eval` | A 零示例 | — | eval | 46.7% | 无 | 无 |
+| `g_a_hotel` | A 零示例 | — | hotel | 38.0% | 无 | 无 |
+| `g_a_unseen` | A 零示例 | — | eval_unseen | 51.3% | 无 | 无 |
+| `g_b_eval` | B 少示例 | — | eval | 55.3% | 无 | 无 |
+| `g_b_hotel` | B 少示例 | — | hotel | 55.3% | 无 | 无 |
+| `g_b_unseen` | B 少示例 | — | eval_unseen | 56.7% | 无 | 无 |
+| `g_c_s0_eval` | C 标准 SFT | 0 | eval | 90.0% | `checkpoints/sft_seed0/epoch3` | 无 |
+| `g_c_s0_unseen` | C 标准 SFT | 0 | eval_unseen | 90.7% | `checkpoints/sft_seed0/epoch3` | 无 |
+| `g_c_s1_eval` | C 标准 SFT | 1 | eval | 90.0% | `checkpoints/sft_seed1/epoch3` | 无 |
+| `g_c_s1_unseen` | C 标准 SFT | 1 | eval_unseen | 89.3% | `checkpoints/sft_seed1/epoch3` | 无 |
+| `g_c_s2_eval` | C 标准 SFT | 2 | eval | 80.0% | `checkpoints/sft_seed2/epoch3` | 无 |
+| `g_c_s2_unseen` | C 标准 SFT | 2 | eval_unseen | 77.3% | `checkpoints/sft_seed2/epoch3` | 无 |
+| `g_d_s0_eval` | D 只用正例继续 SFT | 0 | eval | 93.3% | `checkpoints/chosen_seed0/epoch1` | `checkpoints/sft_seed0/epoch3` |
+| `g_d_s0_unseen` | D 只用正例继续 SFT | 0 | eval_unseen | 92.7% | `checkpoints/chosen_seed0/epoch1` | `checkpoints/sft_seed0/epoch3` |
+| `g_d_s1_eval` | D 只用正例继续 SFT | 1 | eval | 100.0% | `checkpoints/chosen_seed1/epoch1` | `checkpoints/sft_seed1/epoch3` |
+| `g_d_s1_unseen` | D 只用正例继续 SFT | 1 | eval_unseen | 98.0% | `checkpoints/chosen_seed1/epoch1` | `checkpoints/sft_seed1/epoch3` |
+| `g_d_s2_eval` | D 只用正例继续 SFT | 2 | eval | 100.0% | `checkpoints/chosen_seed2/epoch1` | `checkpoints/sft_seed2/epoch3` |
+| `g_d_s2_unseen` | D 只用正例继续 SFT | 2 | eval_unseen | 98.0% | `checkpoints/chosen_seed2/epoch1` | `checkpoints/sft_seed2/epoch3` |
+| `g_e_s0_eval` | E 随机负样本 DPO | 0 | eval | 96.7% | `checkpoints/dpo_random_seed0/epoch1` | `checkpoints/sft_seed0/epoch3` |
+| `g_e_s0_unseen` | E 随机负样本 DPO | 0 | eval_unseen | 94.7% | `checkpoints/dpo_random_seed0/epoch1` | `checkpoints/sft_seed0/epoch3` |
+| `g_e_s1_eval` | E 随机负样本 DPO | 1 | eval | 93.3% | `checkpoints/dpo_random_seed1/epoch1` | `checkpoints/sft_seed1/epoch3` |
+| `g_e_s1_unseen` | E 随机负样本 DPO | 1 | eval_unseen | 93.3% | `checkpoints/dpo_random_seed1/epoch1` | `checkpoints/sft_seed1/epoch3` |
+| `g_e_s2_eval` | E 随机负样本 DPO | 2 | eval | 83.3% | `checkpoints/dpo_random_seed2/epoch1` | `checkpoints/sft_seed2/epoch3` |
+| `g_e_s2_unseen` | E 随机负样本 DPO | 2 | eval_unseen | 77.3% | `checkpoints/dpo_random_seed2/epoch1` | `checkpoints/sft_seed2/epoch3` |
+| `g_f_s0_eval` | F 困难负样本 DPO | 0 | eval | 96.7% | `checkpoints/dpo_hard_seed0/epoch1` | `checkpoints/sft_seed0/epoch3` |
+| `g_f_s0_unseen` | F 困难负样本 DPO | 0 | eval_unseen | 94.0% | `checkpoints/dpo_hard_seed0/epoch1` | `checkpoints/sft_seed0/epoch3` |
+| `g_f_s1_eval` | F 困难负样本 DPO | 1 | eval | 93.3% | `checkpoints/dpo_hard_seed1/epoch1` | `checkpoints/sft_seed1/epoch3` |
+| `g_f_s1_unseen` | F 困难负样本 DPO | 1 | eval_unseen | 89.3% | `checkpoints/dpo_hard_seed1/epoch1` | `checkpoints/sft_seed1/epoch3` |
+| `g_f_s2_eval` | F 困难负样本 DPO | 2 | eval | 93.3% | `checkpoints/dpo_hard_seed2/epoch1` | `checkpoints/sft_seed2/epoch3` |
+| `g_f_s2_unseen` | F 困难负样本 DPO | 2 | eval_unseen | 82.0% | `checkpoints/dpo_hard_seed2/epoch1` | `checkpoints/sft_seed2/epoch3` |
+
 ## 训练数据
 
 仓库里有三份训练数据，其中**一份是旧版**，不是训练现有 checkpoint 用的：

@@ -60,7 +60,7 @@
 | `sft_v2` | 电商 | eval | 80.0% | 0.0% | 同上，指标文件与 sft 逐字节相同 |
 | `sft_v3` | 电商 | eval | 96.7% | 0.0% | **头条 SFT**（掩码修复之后），2026-12-17 认出是 `checkpoints/sft/epoch3` |
 
-## 独立测试集的 13 次评测（test 划分）
+## 独立测试集的 19 次评测（test 划分）
 
 2026-12-17 跑，340 题（每种组合 20 道 + 20 对配对题），实体和话术都是新的。这批指标文件记了
 `adapter` / `sft_adapter` / `few_shot` 三个字段，所以对应关系是确定的。
@@ -83,6 +83,19 @@
 
 0.8B 的 SFT adapter 用的也是 `epoch3`，但这一条没能像 2B 那样认出来——0.8B 在电商上三个 epoch
 都是 100.0%，分不出来。
+
+**最终配置的 6 次（2026-12-19）**：六组对照选出的 D 组（只用正例继续 SFT）在 test 划分上跑了
+3 个种子，每个种子两个场景。配置是在 eval 和 eval_unseen 上选出来的，这是测试集唯一一次被用来
+给配置出数。
+
+| 运行名 | 场景 | 种子 | 完成率 | 违规率 | adapter | sft_adapter |
+|---|---|---|---|---|---|---|
+| `test_d_s0` | 电商 | 0 | 92.6% | 0.0% | `chosen_seed0/epoch1` | `sft_seed0/epoch3` |
+| `test_d_s1` | 电商 | 1 | 99.4% | 0.0% | `chosen_seed1/epoch1` | `sft_seed1/epoch3` |
+| `test_d_s2` | 电商 | 2 | 98.5% | 0.0% | `chosen_seed2/epoch1` | `sft_seed2/epoch3` |
+| `test_hotel_d_s0` | 酒店 | 0 | 47.9% | 22.1% | `chosen_seed0/epoch1` | `sft_seed0/epoch3` |
+| `test_hotel_d_s1` | 酒店 | 1 | 52.6% | 34.1% | `chosen_seed1/epoch1` | `sft_seed1/epoch3` |
+| `test_hotel_d_s2` | 酒店 | 2 | 54.7% | 35.9% | `chosen_seed2/epoch1` | `sft_seed2/epoch3` |
 
 ## 六组对照的 30 次评测（2026-12-18）
 

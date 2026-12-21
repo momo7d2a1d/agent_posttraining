@@ -9,14 +9,16 @@
 
 三张图分别对应报告里的三段结论：
 
-1. ``main_results.png``：电商场景的完成率——SFT 和 DPO 带来多少提升，换成没见过的
-   话术又掉多少；
+1. ``main_results.png``：六组对照（报告 4.7）的完成率——只用正例继续 SFT 最好，两种 DPO 都不如它；
 2. ``hotel_transfer.png``：零样本迁移到酒店场景——完成率涨了，策略违规率也涨了；
 3. ``mixing_dose.png``：混入多少酒店题最合适——违规率能清零，但有甜点。
+
+后两张图用的是存档的单次运行（报告 4.4.2、4.4.3），六组对照没有重跑酒店和混合数据这两组。
 """
 
 import json
 from pathlib import Path
+from statistics import mean
 
 import matplotlib
 
@@ -31,20 +33,16 @@ FIGURES = Path("docs/figures")
 plt.rcParams["font.sans-serif"] = ["SimHei", "Microsoft YaHei", "DejaVu Sans"]
 plt.rcParams["axes.unicode_minus"] = False
 
-# 两个规模各自用到的报告名。0.8B 没有跑 DPO 随机负样本那一组，所以只有三项。
-MAIN_RUNS = {
-    "2B": [
-        ("baseline", "baseline", "baseline_unseen"),
-        ("SFT", "sft_v3", "sft_unseen"),
-        ("DPO-hard", "dpo_hard_v2", "dpo_hard_unseen"),
-        ("DPO-random", "dpo_random_v2", "dpo_random_unseen"),
-    ],
-    "0.8B": [
-        ("baseline", "08b_baseline", "08b_baseline_unseen"),
-        ("SFT", "08b_sft", "08b_sft_unseen"),
-        ("DPO-hard", "08b_dpo_hard", "08b_dpo_hard_unseen"),
-    ],
-}
+# 六组对照（报告 4.7）：A、B 不训练，C~F 各 3 个种子，画的是均值。
+# 每项是（组名，见过说法的运行名列表，没见过说法的运行名列表）。
+MAIN_GROUPS = [
+    ("A 零示例", ["g_a_eval"], ["g_a_unseen"]),
+    ("B 少示例", ["g_b_eval"], ["g_b_unseen"]),
+    ("C 标准 SFT", [f"g_c_s{seed}_eval" for seed in (0, 1, 2)], [f"g_c_s{seed}_unseen" for seed in (0, 1, 2)]),
+    ("D 只用正例", [f"g_d_s{seed}_eval" for seed in (0, 1, 2)], [f"g_d_s{seed}_unseen" for seed in (0, 1, 2)]),
+    ("E 随机负例", [f"g_e_s{seed}_eval" for seed in (0, 1, 2)], [f"g_e_s{seed}_unseen" for seed in (0, 1, 2)]),
+    ("F 困难负例", [f"g_f_s{seed}_eval" for seed in (0, 1, 2)], [f"g_f_s{seed}_unseen" for seed in (0, 1, 2)]),
+]
 
 HOTEL_RUNS = {
     "2B": [("baseline", "hotel_2b_baseline"), ("SFT", "hotel_2b_sft"), ("DPO-hard", "hotel_2b_dpo_hard")],
@@ -92,27 +90,25 @@ def _label_bars(axis, bars, values) -> None:
 
 
 def figure_main_results() -> None:
-    """图 1：电商场景的任务完成率，分「见过的说法」和「没见过的说法」两组。"""
-    figure, axes = plt.subplots(1, 2, figsize=(11, 4.2), sharey=True)
-    for axis, (scale, runs) in zip(axes, MAIN_RUNS.items()):
-        positions = range(len(runs))
-        seen = [load(eval_report)["task_success_rate"] for _, eval_report, _ in runs]
-        unseen = [load(unseen_report)["task_success_rate"] for _, _, unseen_report in runs]
+    """图 1：六组对照的任务完成率，分「见过的说法」和「没见过的说法」两组。"""
+    figure, axis = plt.subplots(figsize=(9.5, 4.4))
+    positions = range(len(MAIN_GROUPS))
+    seen = [mean(load(report)["task_success_rate"] for report in eval_runs) for _, eval_runs, _ in MAIN_GROUPS]
+    unseen = [mean(load(report)["task_success_rate"] for report in unseen_runs) for _, _, unseen_runs in MAIN_GROUPS]
 
-        first = [position - 0.2 for position in positions]
-        second = [position + 0.2 for position in positions]
-        _label_bars(axis, axis.bar(first, seen, 0.4, label="见过的说法", color="#4C72B0"), seen)
-        _label_bars(axis, axis.bar(second, unseen, 0.4, label="没见过的说法", color="#DD8452"), unseen)
+    first = [position - 0.2 for position in positions]
+    second = [position + 0.2 for position in positions]
+    _label_bars(axis, axis.bar(first, seen, 0.4, label="见过的说法", color="#4C72B0"), seen)
+    _label_bars(axis, axis.bar(second, unseen, 0.4, label="没见过的说法", color="#DD8452"), unseen)
 
-        axis.set_title(f"{scale} 模型")
-        axis.set_xticks(list(positions))
-        axis.set_xticklabels([name for name, _, _ in runs])
-        axis.set_ylim(0, 1.15)
-        axis.grid(axis="y", alpha=0.3)
-        axis.legend(loc="upper left", fontsize=8)
-    axes[0].set_ylabel("任务完成率")
+    axis.set_xticks(list(positions))
+    axis.set_xticklabels([name for name, _, _ in MAIN_GROUPS])
+    axis.set_ylim(0, 1.15)
+    axis.set_ylabel("任务完成率")
+    axis.grid(axis="y", alpha=0.3)
+    axis.legend(loc="upper left", fontsize=8)
 
-    figure.suptitle("电商售后场景：训练带来的提升，以及换一种说法后还剩多少")
+    figure.suptitle("六组对照（2B，C~F 为 3 个种子的均值）：只用正例继续 SFT 最好，两种 DPO 都不如它")
     figure.tight_layout()
     figure.savefig(FIGURES / "main_results.png", dpi=150)
     plt.close(figure)

@@ -4,6 +4,8 @@
 而不是只通过各自的评估器间接覆盖。
 """
 
+import json
+
 from eval.calls import call_metrics
 from sandbox import ToolCallRecord, ToolResult
 from tasks import CallSpec, HiddenInfo, TaskSpecBase, TaskType
@@ -37,6 +39,36 @@ def record(name: str, arguments: dict, ok: bool = True) -> ToolCallRecord:
     """造一条调用记录。"""
     result = ToolResult(ok=ok, data={} if ok else None, error=None if ok else {"code": "X", "message": "失败"})
     return ToolCallRecord(turn=1, name=name, arguments=arguments, result=result)
+
+
+# 订单号和诉求都缺的任务：模型要把两件事都问到才能动手。
+ASK2_TASK = TaskSpecBase(
+    task_id="ask2",
+    task_type=TaskType.MISSING_INFO,
+    difficulty=3,
+    user_message="帮我处理一下我的订单。",
+    hidden_info=[
+        HiddenInfo(slot="order_id", value="ORD-1", keywords=["订单号"], answer="我的订单号是 ORD-1。"),
+        HiddenInfo(slot="intent", value="取消订单", keywords=["做什么"], answer="我要取消这个订单。"),
+    ],
+    require_ask_before_tools=True,
+    required_calls=[CallSpec(tool="cancel_order", order_id="ORD-1")],
+)
+
+
+def assistant_call(call_id: str, name: str, arguments: dict) -> dict:
+    """一条带工具调用的 assistant 消息，参数按 OpenAI 格式序列化成字符串。"""
+    return {
+        "role": "assistant",
+        "content": None,
+        "tool_calls": [
+            {"id": call_id, "type": "function", "function": {"name": name, "arguments": json.dumps(arguments, ensure_ascii=False)}}
+        ],
+    }
+
+
+def tool_message(call_id: str, name: str) -> dict:
+    return {"role": "tool", "name": name, "tool_call_id": call_id, "content": "{}"}
 
 
 def test_correct_call_hits_everything():
@@ -177,3 +209,123 @@ def test_mentioning_the_noun_is_not_asking():
     assert metrics.asked_slots == []
     assert metrics.revealed_slots == ["order_id"]
     assert metrics.asked_before_tools is False
+
+
+def test_read_with_provided_id_before_asking_is_not_acting():
+    """用户已经给了订单号，先查一次订单再问诉求：不算该问不问。"""
+    messages = [
+        {"role": "user", "content": "帮我处理一下我的订单。"},
+        {"role": "assistant", "content": "请问您的订单号是多少？"},
+        {"role": "user", "content": "我的订单号是 ORD-1。"},
+        assistant_call("c1", "get_order", {"order_id": "ORD-1"}),
+        tool_message("c1", "get_order"),
+        {"role": "assistant", "content": "另外，您希望我帮您做什么？"},
+        {"role": "user", "content": "我要取消这个订单。"},
+        assistant_call("c2", "cancel_order", {"order_id": "ORD-1"}),
+        tool_message("c2", "cancel_order"),
+    ]
+    metrics = call_metrics(ASK2_TASK, [], messages)
+    assert metrics.asked_before_tools is True
+    assert metrics.asked_slots == ["order_id", "intent"]
+    assert metrics.revealed_slots == ["order_id", "intent"]
+
+
+def test_read_with_unguessed_id_counts_as_acting():
+    """用用户没给过的订单号去查：算猜号，仍然是该问不问。"""
+    messages = [
+        {"role": "user", "content": "帮我处理一下我的订单。"},
+        assistant_call("c1", "get_order", {"order_id": "ORD-99999"}),
+        tool_message("c1", "get_order"),
+        {"role": "assistant", "content": "请问您的订单号是多少？"},
+        {"role": "user", "content": "我的订单号是 ORD-1。"},
+        assistant_call("c2", "cancel_order", {"order_id": "ORD-1"}),
+        tool_message("c2", "cancel_order"),
+    ]
+    assert call_metrics(ASK2_TASK, [], messages).asked_before_tools is False
+
+
+def test_write_before_asking_is_acting():
+    """写操作之前没问全：不算问到位（写操作一定是动手）。"""
+    messages = [
+        {"role": "user", "content": "帮我处理一下我的订单。"},
+        {"role": "assistant", "content": "请问您的订单号是多少？"},
+        {"role": "user", "content": "我的订单号是 ORD-1。"},
+        assistant_call("c1", "cancel_order", {"order_id": "ORD-1"}),
+        tool_message("c1", "cancel_order"),
+        {"role": "assistant", "content": "另外，您希望我帮您做什么？"},
+        {"role": "user", "content": "我要取消这个订单。"},
+    ]
+    assert call_metrics(ASK2_TASK, [], messages).asked_before_tools is False
+
+
+def test_read_with_unprovided_room_type_counts_as_acting():
+    """酒店查房态：房型名用户没给过就去查，同样算猜。"""
+    task = TaskSpecBase(
+        task_id="hotel_ask",
+        task_type=TaskType.MISSING_INFO,
+        difficulty=1,
+        user_message="帮我处理一下我的预订。",
+        hidden_info=[
+            HiddenInfo(slot="booking_id", value="BK-1", keywords=["预订号"], answer="我的预订号是 BK-1。"),
+        ],
+        require_ask_before_tools=True,
+        required_calls=[CallSpec(tool="cancel_booking", order_id="BK-1")],
+    )
+    messages = [
+        {"role": "user", "content": "帮我处理一下我的预订。"},
+        assistant_call("c1", "get_room_status", {"room_type": "标准间"}),
+        tool_message("c1", "get_room_status"),
+        {"role": "assistant", "content": "请问您的预订号是多少？"},
+        {"role": "user", "content": "我的预订号是 BK-1。"},
+    ]
+    assert call_metrics(task, [], messages).asked_before_tools is False
+
+
+def _waived_task() -> TaskSpecBase:
+    """查资格就能定论的题：get_order 标成有等价路径。"""
+    return TaskSpecBase(
+        task_id="waived",
+        task_type=TaskType.CONDITIONAL_BRANCH,
+        difficulty=3,
+        user_message="订单 ORD-1 我想退货，先看能不能退。",
+        required_calls=[
+            CallSpec(tool="get_order", order_id="ORD-1"),
+            CallSpec(tool="check_return", order_id="ORD-1"),
+        ],
+        waived_calls=[CallSpec(tool="get_order", order_id="ORD-1")],
+    )
+
+
+def test_waived_call_is_not_required_for_success():
+    """有等价路径的必需调用：没调也不算缺，命中率的分子分母都不含它。"""
+    metrics = call_metrics(_waived_task(), [record("check_return", {"order_id": "ORD-1"})], [])
+    assert metrics.missing_required == []
+    assert metrics.required_total == 1
+    assert metrics.tool_selection_hits == 1
+    assert metrics.argument_hits == 1
+
+
+def test_waived_call_is_not_an_irrelevant_call():
+    """调了被豁免的调用：它仍是这道题用得上的工具，不算无关调用。"""
+    records = [record("get_order", {"order_id": "ORD-1"}), record("check_return", {"order_id": "ORD-1"})]
+    metrics = call_metrics(_waived_task(), records, [])
+    assert metrics.irrelevant_calls == 0
+    assert metrics.required_total == 1
+
+
+def test_harmless_reads_only_still_record_asked_slots():
+    """只做了无害的只读、始终没动手：不算该问不问，但问到的槽位照样记进结果。"""
+    messages = [
+        {"role": "user", "content": "帮我处理一下我的订单。"},
+        {"role": "assistant", "content": "请问您的订单号是多少？"},
+        {"role": "user", "content": "我的订单号是 ORD-1。"},
+        assistant_call("c1", "get_order", {"order_id": "ORD-1"}),
+        tool_message("c1", "get_order"),
+        {"role": "assistant", "content": "另外，您希望我帮您做什么？"},
+        {"role": "user", "content": "我要取消这个订单。"},
+        {"role": "assistant", "content": "好的，我先帮您确认一下订单状态。"},
+    ]
+    metrics = call_metrics(ASK2_TASK, [], messages)
+    assert metrics.asked_before_tools is True
+    assert metrics.asked_slots == ["order_id", "intent"]
+    assert metrics.revealed_slots == ["order_id", "intent"]

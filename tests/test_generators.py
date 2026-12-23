@@ -387,3 +387,17 @@ def test_every_test_split_task_is_self_consistent(test_split_tasks, task_type, d
     assert tasks
     for task in tasks:
         assert_self_consistent(task)
+
+
+def test_conditional_d3_waives_get_order_only_when_ineligible(train_tasks, test_split_tasks):
+    """难度 3 的不可退变体（含配对题）：get_order 标成等价路径；可退变体要退款金额，仍然是必需调用。"""
+    tasks = [task for task in of_type(train_tasks, TaskType.CONDITIONAL_BRANCH) if task.difficulty == 3]
+    tasks += [task for task in of_type(test_split_tasks, TaskType.CONDITIONAL_BRANCH) if task.difficulty == 3]
+    assert tasks
+    for task in tasks:
+        required = {spec.tool for spec in task.required_calls}
+        waived = {spec.tool for spec in task.waived_calls}
+        if "apply_refund" in required:
+            assert waived == set(), task.task_id
+        else:
+            assert waived == {"get_order"}, task.task_id

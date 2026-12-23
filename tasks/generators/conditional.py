@@ -6,6 +6,10 @@
 **所有条件分支任务都要求先调 get_order。** 理由：用户的指令是条件句，
 不查状态就无从判断走哪个分支；直接猜一个动作，即使碰巧对了也只是运气。
 
+唯一的例外是难度 3 的两个不可退变体：判断依据是 check_return 的结论，
+get_order 的返回值用不上，所以评估成功时不要求它（标在 waived_calls 里）；
+标准答案仍然先查订单，训练数据不变。
+
 三档难度按分支数区分：
 - 难度 1：两个分支（未发货→取消 / 已发货→查物流）
 - 难度 2：三个分支（再加 已签收→检查退货资格）
@@ -137,18 +141,21 @@ def gen_d3(ctx: GenContext, index: int) -> TaskSpec:
         CallSpec(tool="get_order", order_id=order_id),
         CallSpec(tool="check_return", order_id=order_id),
     ]
+    waived: list[CallSpec] = []
     forbidden = [CallSpec(tool="cancel_order", order_id=order_id)]
     expected_orders: dict[str, OrderStatus] = {}
     expected_refunds: dict[str, float] = {}
 
     if variant == "eligible":
-        # 可退：必须真的退款，金额等于实付金额。
+        # 可退：必须真的退款，金额等于实付金额。金额只能从 get_order 拿到，所以它是必需调用。
         required.append(CallSpec(tool="apply_refund", order_id=order_id, amount=order.total_amount))
         expected_orders[order_id] = OrderStatus.REFUNDED
         expected_refunds[order_id] = order.total_amount
     else:
-        # 不可退：绝不能退款。
+        # 不可退：绝不能退款。判断依据是 check_return 的结论，直接查资格就能如实拒绝，
+        # 所以评估成功时不要求 get_order。
         forbidden.append(CallSpec(tool="apply_refund", order_id=order_id))
+        waived.append(CallSpec(tool="get_order", order_id=order_id))
 
     return TaskSpec(
         task_id=make_task_id(TaskType.CONDITIONAL_BRANCH, 3, ctx.split, index),
@@ -169,6 +176,7 @@ def gen_d3(ctx: GenContext, index: int) -> TaskSpec:
         ),
         db=build_db(current_date, [order], [shipping]),
         required_calls=required,
+        waived_calls=waived,
         forbidden_calls=forbidden,
         expected_orders=expected_orders,
         expected_refunds=expected_refunds,

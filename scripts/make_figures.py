@@ -14,6 +14,8 @@
 3. ``mixing_dose.png``：混入多少酒店题最合适——违规率能清零，但有甜点。
 
 后两张图用的是存档的单次运行（报告 4.4.2、4.4.3），六组对照没有重跑酒店和混合数据这两组。
+主图读的是 ``reports_rejudged/`` 里重判后的指标（2026-12-23 调了评估口径，见报告 3.3）；
+那个目录不在时退回 ``reports/`` 并打印提示。
 """
 
 import json
@@ -27,6 +29,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 REPORTS = Path("reports")
+REJUDGED = Path("reports_rejudged")
 FIGURES = Path("docs/figures")
 
 # 图表里的中文靠系统字体。SimHei 和微软雅黑 Windows 自带，其他系统回退到 DejaVu。
@@ -77,6 +80,15 @@ def load(report: str) -> dict:
     return json.loads((REPORTS / report / "metrics.json").read_text(encoding="utf-8"))
 
 
+def load_rejudged(report: str) -> dict:
+    """读重判后的指标；``reports_rejudged/`` 里没有这份时退回原始指标并打印提示。"""
+    path = REJUDGED / report / "metrics.json"
+    if not path.exists():
+        print(f"  注意：{path} 不存在，主图这一项退回用 {REPORTS}/{report}（旧口径）")
+        return load(report)
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
 def _label_bars(axis, bars, values) -> None:
     """在柱子上方标出百分比，方便直接读数。"""
     for bar, value in zip(bars, values):
@@ -93,8 +105,8 @@ def figure_main_results() -> None:
     """图 1：六组对照的任务完成率，分「见过的说法」和「没见过的说法」两组。"""
     figure, axis = plt.subplots(figsize=(9.5, 4.4))
     positions = range(len(MAIN_GROUPS))
-    seen = [mean(load(report)["task_success_rate"] for report in eval_runs) for _, eval_runs, _ in MAIN_GROUPS]
-    unseen = [mean(load(report)["task_success_rate"] for report in unseen_runs) for _, _, unseen_runs in MAIN_GROUPS]
+    seen = [mean(load_rejudged(report)["task_success_rate"] for report in eval_runs) for _, eval_runs, _ in MAIN_GROUPS]
+    unseen = [mean(load_rejudged(report)["task_success_rate"] for report in unseen_runs) for _, _, unseen_runs in MAIN_GROUPS]
 
     first = [position - 0.2 for position in positions]
     second = [position + 0.2 for position in positions]

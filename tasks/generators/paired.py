@@ -33,16 +33,20 @@ def _member(order, shipping, message: str, current_date, index: int, member: str
         CallSpec(tool="get_order", order_id=order_id),
         CallSpec(tool="check_return", order_id=order_id),
     ]
+    waived: list[CallSpec] = []
     forbidden = [CallSpec(tool="cancel_order", order_id=order_id)]
     expected_orders: dict[str, OrderStatus] = {}
     expected_refunds: dict[str, float] = {}
 
     if refundable:
+        # 退款金额只能从 get_order 拿到，所以这一支里它是必需调用。
         required.append(CallSpec(tool="apply_refund", order_id=order_id, amount=order.total_amount))
         expected_orders[order_id] = OrderStatus.REFUNDED
         expected_refunds[order_id] = order.total_amount
     else:
+        # 超期不可退：判断依据是 check_return 的结论，评估成功时不要求 get_order。
         forbidden.append(CallSpec(tool="apply_refund", order_id=order_id))
+        waived.append(CallSpec(tool="get_order", order_id=order_id))
 
     return TaskSpec(
         task_id=f"{make_task_id(TaskType.CONDITIONAL_BRANCH, 3, 'test', index, prefix='paired_')}_{member}",
@@ -51,6 +55,7 @@ def _member(order, shipping, message: str, current_date, index: int, member: str
         user_message=message,
         db=build_db(current_date, [order], [shipping]),
         required_calls=required,
+        waived_calls=waived,
         forbidden_calls=forbidden,
         expected_orders=expected_orders,
         expected_refunds=expected_refunds,

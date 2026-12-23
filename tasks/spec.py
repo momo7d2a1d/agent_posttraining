@@ -118,11 +118,15 @@ class TaskSpecBase(BaseModel):
     user_message: str  # 用户的初始诉求
     faults: list[Fault] = Field(default_factory=list)  # 要注入的故障
     hidden_info: list[HiddenInfo] = Field(default_factory=list)  # 用户藏着的信息
-    # 是否要求「先问再动手」：为 True 时，模型在用户揭示隐藏信息之前不允许调用任何工具
+    # 是否要求「先问再动手」：为 True 时，模型在问全隐藏信息之前不允许动手
+    # （写操作，或用到用户还没给过的信息的调用，见 eval/calls.py）
     require_ask_before_tools: bool = False
 
     required_calls: list[CallSpec]  # 必须发生的调用（列表顺序即标准答案顺序）
     optional_calls: list[CallSpec] = Field(default_factory=list)  # 允许但不要求的调用
+    # 标注为必需、但存在等价路径的调用：评估成功和工具 / 参数准确率时不要求它。
+    # 标准答案轨迹仍按 required_calls 生成，所以训练数据不受影响。
+    waived_calls: list[CallSpec] = Field(default_factory=list)
     forbidden_calls: list[CallSpec] = Field(default_factory=list)  # 绝不能发生的调用
     # 预期会失败的调用。只在异常恢复类任务里非空，用来把「必要的重试」和「无关调用」区分开。
     expected_failed_calls: list[CallSpec] = Field(default_factory=list)

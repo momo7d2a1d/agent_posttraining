@@ -182,7 +182,7 @@ def evaluate(task: TaskSpec, trajectory: Trajectory, db: Database) -> TaskResult
     for detail in metrics.forbidden:
         add_failure(reasons, details, FORBIDDEN_CALL, detail)
     if task.require_ask_before_tools and not metrics.asked_before_tools:
-        add_failure(reasons, details, ASKED_TOO_LATE, "在用户补充信息之前就调用了工具")
+        add_failure(reasons, details, ASKED_TOO_LATE, "在问全之前就动手（写操作，或用到了用户没给过的信息）")
 
     return TaskResult(
         task_id=task.task_id,

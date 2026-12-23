@@ -16,6 +16,10 @@ from tasks.user_sim import is_asking
 # 会改数据库的工具。两个场景的写操作都在这里，评估器的「写操作」「先查后写」都认这一份。
 WRITE_TOOLS = ("cancel_order", "apply_refund", "cancel_booking")
 
+# 工具参数里用来定位实体的字段：订单号、预订号、房型名。
+# 只有这些字段的值在用户消息里出现过，这次只读调用才没有超出用户给的信息。
+ENTITY_ARG_KEYS = ("order_id", "booking_id", "room_type")
+
 
 @dataclass
 class CallMetrics:
@@ -27,7 +31,7 @@ class CallMetrics:
     total_calls: int = 0  # 工具调用总数
     irrelevant_calls: int = 0  # 无关调用数
     redundant_calls: int = 0  # 重复调用数
-    asked_before_tools: bool = True  # 第一次调工具之前是否已经问过用户
+    asked_before_tools: bool = True  # 第一次动手之前是否已经问到位
     hidden_slots: int = 0  # 任务里的隐藏槽位数
     asked_slots: list[str] = field(default_factory=list)  # 模型在第一次调工具之前问到的槽位
     revealed_slots: list[str] = field(default_factory=list)  # 用户在第一次调工具之前给出的槽位
@@ -35,27 +39,76 @@ class CallMetrics:
     forbidden: list[str] = field(default_factory=list)  # 出现的禁止调用，每条一句描述
 
 
+def _first_acting_index(messages: list[dict]) -> int | None:
+    """第一次「动手」的消息下标：写操作，或用到用户还没给过的信息的调用。
+
+    只读调用不一定算动手：用户已经给了订单号，模型先查一次订单、再问别的，是正常流程。
+    但用没给过的订单号去查就是猜号（政策第 5 条），同样算动手——混合数据实验里
+    「不再先问、直接拿训练池里的 id 去查」正是这种只读调用，放过它这个指标就废了。
+
+    消息里拿不到这次调用的参数时按最保守的算：当作动手，和「第一次工具调用就算」的旧口径一致。
+    """
+    functions = {
+        call["id"]: call["function"]
+        for message in messages
+        if message["role"] == "assistant"
+        for call in (message.get("tool_calls") or [])
+    }
+    told = ""
+    for index, message in enumerate(messages):
+        if message["role"] == "user":
+            told += message.get("content") or ""
+            continue
+        if message["role"] != "tool":
+            continue
+        function = functions.get(message.get("tool_call_id"))
+        if function is None or function.get("name") in WRITE_TOOLS:
+            return index
+        try:
+            arguments = json.loads(function.get("arguments") or "{}")
+        except json.JSONDecodeError:
+            return index
+        if not isinstance(arguments, dict):
+            return index
+        if any(
+            isinstance(arguments.get(key), str) and arguments[key] not in told
+            for key in ENTITY_ARG_KEYS
+        ):
+            return index
+    return None
+
+
 def _ask_state(task: TaskSpecBase, messages: list[dict]) -> tuple[list[str], list[str], bool]:
-    """第一次工具调用之前，模型问了哪些槽位、用户给了哪些槽位。
+    """第一次动手之前，模型问了哪些槽位、用户给了哪些槽位。
+
+    「动手」指写操作，或用到用户还没给过的信息的调用（见 ``_first_acting_index``）。
 
     两件事分开记，因为它们说的不是一回事：
 
     - **问了**：模型自己说过一句提问，那句话里有该槽位的触发词。这是模型的行为，
       评测器直接看模型说了什么，不依赖模拟器配不配合——模拟器哪天又漏了信息，
       「该问不问」也不会被少记。
-    - **给了**：该槽位的答案出现在第一条 tool 消息之前的 user 消息里。这是环境的结果。
+    - **给了**：该槽位的答案出现在动手之前的 user 消息里。这是环境的结果。
 
     两个列表的差集就是「模型问了但用户没给」——那是环境没听懂，不是模型该问不问。
 
     Returns:
-        (问到的槽位, 拿到的槽位, 是否全部问到位)。一个工具都没调、或者任务没有隐藏信息时，
-        前两个是空列表，第三个是 True——不存在「该问不问」的问题。
+        (问到的槽位, 拿到的槽位, 是否全部问到位)。一次都没动手时第三个是 True——
+        不存在「该问不问」的问题。一个工具都没调、或者任务没有隐藏信息时，前两个是空列表。
     """
-    first_tool = next((index for index, message in enumerate(messages) if message["role"] == "tool"), None)
-    if first_tool is None or not task.hidden_info:
+    if not task.hidden_info:
         return [], [], True
 
-    before = messages[:first_tool]
+    first_acting = _first_acting_index(messages)
+    if first_acting is None:
+        # 一次都没动手：不算「该问不问」。调过工具（都是无害的只读）时仍然把整段对话里
+        # 问到的槽位记下来，否则「问到位比例」会把这些题算成一个都没问。
+        if not any(message["role"] == "tool" for message in messages):
+            return [], [], True
+        before = messages
+    else:
+        before = messages[:first_acting]
+
     told = "".join(message.get("content") or "" for message in before if message["role"] == "user")
 
     asked: list[str] = []
@@ -72,7 +125,9 @@ def _ask_state(task: TaskSpecBase, messages: list[dict]) -> tuple[list[str], lis
         if info.answer in told:
             revealed.append(info.slot)
 
-    done = all(info.slot in asked and info.slot in revealed for info in task.hidden_info)
+    done = first_acting is None or all(
+        info.slot in asked and info.slot in revealed for info in task.hidden_info
+    )
     return asked, revealed, done
 
 
@@ -92,10 +147,13 @@ def call_metrics(task: TaskSpecBase, records: list[ToolCallRecord], messages: li
     # 「选工具」和「填参数」是两件事，混在一起就看不出问题出在哪。
     # 但「任务成功」要求必需调用真的成功执行过：只调了一次、工具报错、然后就放弃，
     # 任务并没有完成（异常恢复类任务里这种情况很常见）。
+    # waived_calls 里的调用存在等价路径，评估成功和命中率分母都不算它；
+    # 它仍然算「这道题用得上的工具」，所以调了不算无关调用。
+    scored = [spec for spec in task.required_calls if spec not in task.waived_calls]
     tool_hits = 0
     argument_hits = 0
     missing_required: list[str] = []
-    for spec in task.required_calls:
+    for spec in scored:
         if any(record.name == spec.tool for record in records):
             tool_hits += 1
         if any(spec.matches(record.name, record.arguments) for record in records):
@@ -133,7 +191,7 @@ def call_metrics(task: TaskSpecBase, records: list[ToolCallRecord], messages: li
     asked_slots, revealed_slots, asked_before_tools = _ask_state(task, messages)
 
     return CallMetrics(
-        required_total=len(task.required_calls),
+        required_total=len(scored),
         tool_selection_hits=tool_hits,
         argument_hits=argument_hits,
         total_calls=len(records),

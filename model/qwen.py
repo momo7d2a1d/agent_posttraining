@@ -30,6 +30,8 @@ class QwenModel:
         max_new_tokens: int = 512,
         adapter_path: str | None = None,
         base_adapter_path: str | None = None,
+        temperature: float | None = None,
+        seed: int = 0,
     ) -> None:
         """
         Args:
@@ -40,9 +42,13 @@ class QwenModel:
             base_adapter_path: 训练前先合并进基础模型的 adapter。
                 DPO 是在 SFT 模型之上训练的，评测时要先把 SFT 的 adapter 合并进来。
             adapter_path: LoRA adapter 目录，挂在基础模型上。
+            temperature: 采样温度；None 表示贪心生成（评测的默认口径）。
+            seed: 采样的随机种子，配合 ``use_sampling`` 一起用。
         """
         self.device = device
         self.max_new_tokens = max_new_tokens
+        self.temperature = temperature
+        self.seed = seed
         self.tokenizer = AutoTokenizer.from_pretrained(model_path)
         # Qwen3.5 的权重是「语言模型 + 视觉塔」的多模态布局，键名是 model.language_model.*，
         # 只有 ForConditionalGeneration 能对上。用纯文本的 ForCausalLM 加载会漏掉权重。
@@ -57,6 +63,8 @@ class QwenModel:
         self.model.eval()
         # 累计有多少个工具调用块解析失败，用来统计「模型输出格式错误」的频率。
         self.malformed_blocks = 0
+        # 累计生成了多少 token，用来看采样和评测的开销。
+        self.generated_tokens = 0
 
     def render_prompt(self, messages: list[dict], tools: list[dict]) -> str:
         """把消息和工具说明渲染成模型输入的文本。
@@ -72,6 +80,11 @@ class QwenModel:
             add_generation_prompt=True,
             enable_thinking=False,
         )
+
+    def use_sampling(self, temperature: float, seed: int) -> None:
+        """切成随机采样。贪心评测不调用这个方法，所以原来的评测口径不受影响。"""
+        self.temperature = temperature
+        self.seed = seed
 
     def generate(self, prompt: str) -> str:
         """贪心生成一段文本。
@@ -95,11 +108,34 @@ class QwenModel:
             )
         # 只解码新生成的部分，输入的 prompt 不需要。
         generated = outputs[0][inputs["input_ids"].shape[1] :]
+        self.generated_tokens += int(generated.shape[0])
+        return self.tokenizer.decode(generated, skip_special_tokens=True)
+
+    def sample(self, prompt: str) -> str:
+        """随机采样生成一段文本：可行性试验和在线训练用。
+
+        和贪心生成的唯一区别是 ``do_sample=True`` 加温度；结束符仍然显式传。
+        每次调用前用 ``self.seed`` 重置随机数，同一个种子在同一个环境下得到同一段输出。
+        """
+        torch.manual_seed(self.seed)
+        inputs = self.tokenizer(prompt, return_tensors="pt", add_special_tokens=False).to(self.device)
+        with torch.no_grad():
+            outputs = self.model.generate(
+                **inputs,
+                max_new_tokens=self.max_new_tokens,
+                do_sample=True,
+                temperature=self.temperature,
+                eos_token_id=self.tokenizer.eos_token_id,
+                pad_token_id=self.tokenizer.pad_token_id,
+            )
+        generated = outputs[0][inputs["input_ids"].shape[1] :]
+        self.generated_tokens += int(generated.shape[0])
         return self.tokenizer.decode(generated, skip_special_tokens=True)
 
     def __call__(self, messages: list[dict], tools: list[dict]) -> ModelOutput:
         """ModelFn 接口：输入消息和工具说明，输出 ModelOutput。"""
-        text = self.generate(self.render_prompt(messages, tools))
+        prompt = self.render_prompt(messages, tools)
+        text = self.generate(prompt) if self.temperature is None else self.sample(prompt)
         output, malformed = parse_model_output(text, tools)
         self.malformed_blocks += len(malformed)
         return output

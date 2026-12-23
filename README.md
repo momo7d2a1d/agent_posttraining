@@ -119,18 +119,18 @@ python scripts/make_report_docx.py
 | `datagen/` | 训练数据构建：SFT 轨迹 + 8 类困难负样本 / 随机负样本 |
 | `train/` | LoRA SFT、DPO、数据加载与标签掩码 |
 | `model/` | Qwen3.5 适配器和工具调用解析 |
-| `scripts/` | 评测入口、画图脚本、Word 报告生成脚本、盲审材料生成和比对 |
-| `tests/` | 322 个测试 |
+| `scripts/` | 评测入口、画图脚本、Word 报告生成脚本、盲审材料生成和比对、离线重判、可行性试验 |
+| `tests/` | 328 个测试 |
 | `reports/` | 每次评测的指标和轨迹 |
 | `docs/` | 实验报告、图表、简历描述、运行名对照表 |
 
 ## 测试
 
 ```bash
-python -m pytest        # 322 个测试，十几秒到四十秒（取决于机器）
+python -m pytest        # 328 个测试，十几秒到四十秒（取决于机器）
 ```
 
-训练相关的两个测试文件共 17 个测试依赖 torch（其中 `test_train_dpo.py` 的 7 个还要 peft），没装时对应的文件会被整个跳过，其余 305 个只需要 pydantic 和 pytest。本机没装 peft，所以本机跑的是 315 个。
+训练相关的两个测试文件共 17 个测试依赖 torch（其中 `test_train_dpo.py` 的 7 个还要 peft），没装时对应的文件会被整个跳过，其余 311 个只需要 pydantic 和 pytest。本机没装 peft，所以本机跑的是 321 个。
 
 本机如果 torch 和 numpy 抢 OpenMP 运行库（报 `OMP: Error #15`），命令前面加 `KMP_DUPLICATE_LIB_OK=TRUE`——这是环境问题，和项目代码无关。
 

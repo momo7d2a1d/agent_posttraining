@@ -600,6 +600,7 @@ transformers 的 `train()` 会顺手去 HuggingFace 下载激活算子。云端�
 8. **训练和评测共享任务模板。** 两个划分只换了实体和话术，任务结构完全相同；97.8% 更接近「同分布新实体」的性能，不是强泛化。
 9. **现有 checkpoint 是用尾批梯度有 bug 的脚本训的。** `train/sft.py` 每 8 个小批量更新一次，凑不满 8 条的尾巴既不更新也不清零，会带进下一轮（2026-12-15 已修，每轮末尾更新并清零）。450 条每轮剩 2 条、480 条正好整除、510 条每轮剩 6 条——混合数据三档的尾批处理因此不一致，「60 道比 30 道差」里有多少是数据量、有多少是这个细节，现有证据分不开；重训才能消除。
 10. **独立测试集上每个配置也只跑了一次。** 340 题、单种子，没有多种子复核；它的实体、话术、配对题是新的，但生成器和任务结构与评测集相同（见 8）。
+11. **退款金额填错时，报错信息会带上订单实付金额。** `apply_refund` 的 `INVALID_AMOUNT` 报错写的是「退款金额 X 元超过订单实付金额 Y 元」，模型可以先猜一个金额、看报错、再改对——存档里有 12 道题就是靠这条报错通过的（都只缺 `get_order`）。这在二元奖励下是个取巧通道：在线训练如果拿它当奖励，模型可能学会「先猜一次金额」。没有改环境：改了会改变模型看到的信息，和存档运行就不可比了。
 
 **未来工作**
 
@@ -643,7 +644,10 @@ python -m datagen.build --per-combo 30 --hotel-per-combo 2 \
 python train/sft.py --model-path $MODEL --data data/mix30/sft_mixed_train.jsonl \
   --output checkpoints/sft_mix30
 
-# 6. 重新生成报告里的图和这份 Word 文档
+# 6. 评估口径改过之后，用存档轨迹离线重判（不重跑模型），新指标写到 reports_rejudged/
+python scripts/rejudge.py --out reports_rejudged
+
+# 7. 重新生成报告里的图和这份 Word 文档（主图读的是 reports_rejudged/）
 python scripts/make_figures.py
 python scripts/make_report_docx.py
 ```

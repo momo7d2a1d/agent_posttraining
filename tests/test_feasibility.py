@@ -72,3 +72,14 @@ def test_thresholds_are_the_documented_defaults():
     # 有差异的题够多，但涉及资格检查的只有 4 组：不到门槛。
     stats.mixed_check_groups = 4
     assert decide(stats) != "go"
+
+
+def test_select_task_ids_picks_by_outcome():
+    """复测时按上次的结果挑题：全对 / 全错 / 有差异。"""
+    from eval.feasibility import select_task_ids
+
+    by_task = {"a": [1, 1, 1, 1], "b": [0, 0, 0, 0], "c": [1, 0, 0, 0]}
+    assert select_task_ids(by_task, "all") == {"a", "b", "c"}
+    assert select_task_ids(by_task, "all_correct") == {"a"}
+    assert select_task_ids(by_task, "all_wrong") == {"b"}
+    assert select_task_ids(by_task, "mixed") == {"c"}

@@ -28,7 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import torch
 
 from eval import run_task
-from eval.feasibility import binary_reward, decide, group_stats
+from eval.feasibility import binary_reward, decide, group_stats, select_task_ids
 from hotel import generate_hotel_tasks
 from model.qwen import QwenModel
 from scripts.run_baseline import take_sample
@@ -52,6 +52,14 @@ def main() -> None:
     parser.add_argument("--samples", type=int, default=4, help="每道题采样几条轨迹")
     parser.add_argument("--temperature", type=float, default=0.8)
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--tasks-from", default=None, help="从哪次试验的 metrics.json 里挑题复测")
+    parser.add_argument(
+        "--select",
+        default="all",
+        choices=("all", "all_correct", "all_wrong", "mixed"),
+        help="配合 --tasks-from：挑全对 / 全错 / 有差异 / 全部的题",
+    )
+    parser.add_argument("--only-check", action="store_true", help="只保留需要先查资格的题")
     parser.add_argument("--limit", type=int, default=None, help="只跑 N 道题，冒烟测试用")
     parser.add_argument("--device", default="cpu", help="cpu 或 cuda")
     parser.add_argument("--dtype", default=None, help="float32、bfloat16 或 float16；不填用默认值")
@@ -61,10 +69,16 @@ def main() -> None:
 
     generate = generate_hotel_tasks if args.scenario == "hotel" else generate_tasks
     tasks = take_sample(generate(args.split, per_combo=args.per_combo, seed=args.seed), args.limit)
+    if args.tasks_from:
+        previous = json.loads(Path(args.tasks_from).read_text(encoding="utf-8"))["by_task"]
+        wanted = select_task_ids(previous, args.select)
+        tasks = [task for task in tasks if task.task_id in wanted]
+    if args.only_check:
+        tasks = [task for task in tasks if any(spec.tool.startswith("check_") for spec in task.required_calls)]
     needs_check = [any(spec.tool.startswith("check_") for spec in task.required_calls) for task in tasks]
     print(
         f"场景：{args.scenario}    划分：{args.split}    {len(tasks)} 道题 × {args.samples} 条轨迹"
-        f"    其中需要先查资格的 {sum(needs_check)} 道",
+        f"    温度 {args.temperature}    其中需要先查资格的 {sum(needs_check)} 道",
         flush=True,
     )
 
@@ -144,6 +158,9 @@ def main() -> None:
             "samples": args.samples,
             "temperature": args.temperature,
             "seed": args.seed,
+            "tasks_from": args.tasks_from,
+            "select": args.select,
+            "only_check": args.only_check,
             "model_path": args.model_path,
             "adapter": args.adapter,
             "sft_adapter": args.sft_adapter,

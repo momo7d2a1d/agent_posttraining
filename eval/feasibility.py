@@ -61,6 +61,30 @@ def group_stats(rewards: list[list[int]], needs_check: list[bool]) -> GroupStats
     )
 
 
+def select_task_ids(by_task: dict[str, list[int]], select: str = "all") -> set[str]:
+    """从一次试验的 ``by_task`` 里挑题，供复测用。
+
+    Args:
+        by_task: 任务编号 -> 这道题各次尝试的奖励列表。
+        select: ``"all"`` 全部、``"all_correct"`` 每次都成功、``"all_wrong"`` 每次都失败、
+            ``"mixed"`` 有成功也有失败。
+    """
+    picked = set()
+    for task_id, attempts in by_task.items():
+        successes = sum(attempts)
+        if select == "all":
+            keep = True
+        elif select == "all_correct":
+            keep = successes == len(attempts)
+        elif select == "all_wrong":
+            keep = successes == 0
+        else:
+            keep = 0 < successes < len(attempts)
+        if keep:
+            picked.add(task_id)
+    return picked
+
+
 def decide(stats: GroupStats, min_mixed: int = 12, min_check: int = 5) -> str:
     """按首轮观察给出决策。
 

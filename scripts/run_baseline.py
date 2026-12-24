@@ -166,7 +166,12 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="在评测集上跑 baseline")
     parser.add_argument("--model-path", required=True, help="模型目录")
     parser.add_argument("--adapter", default=None, help="LoRA adapter 目录，评测 SFT/DPO 模型时用")
-    parser.add_argument("--sft-adapter", default=None, help="评测 DPO 模型时，先合并进基础模型的 SFT adapter")
+    parser.add_argument(
+        "--sft-adapter",
+        nargs="+",
+        default=None,
+        help="评测前先按顺序合并进基础模型的 adapter（DPO 模型要先合并 SFT adapter；最终配置要合并两个）",
+    )
     parser.add_argument("--scenario", default="ecommerce", choices=("ecommerce", "hotel"), help="评测哪个场景；hotel 用于跨场景迁移实验")
     parser.add_argument("--split", default="eval", choices=SPLITS, help="用哪个划分评测")
     parser.add_argument("--per-combo", type=int, default=10, help="每种（类型 × 难度）组合几道题，默认 10 即 150 道")

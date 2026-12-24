@@ -83,3 +83,11 @@ def test_select_task_ids_picks_by_outcome():
     assert select_task_ids(by_task, "all_correct") == {"a"}
     assert select_task_ids(by_task, "all_wrong") == {"b"}
     assert select_task_ids(by_task, "mixed") == {"c"}
+
+
+def test_task_index_reads_the_trailing_number():
+    """复测按序号挑题：任务编号末尾的四位数就是这道题在组合里的序号。"""
+    from eval.feasibility import task_index
+
+    assert task_index("hotel_simple_call_d1_train_0002") == 2
+    assert task_index("missing_info_d3_eval_unseen_0011") == 11

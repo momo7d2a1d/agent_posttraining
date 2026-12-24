@@ -28,7 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import torch
 
 from eval import run_task
-from eval.feasibility import binary_reward, decide, group_stats, select_task_ids
+from eval.feasibility import binary_reward, decide, group_stats, select_task_ids, task_index
 from hotel import generate_hotel_tasks
 from model.qwen import QwenModel
 from scripts.run_baseline import take_sample
@@ -44,7 +44,7 @@ DECISIONS = {
 def main() -> None:
     parser = argparse.ArgumentParser(description="同题多次采样，看成败差异决定要不要训练")
     parser.add_argument("--model-path", required=True, help="模型目录")
-    parser.add_argument("--sft-adapter", default=None, help="先合并进基础模型的 SFT adapter")
+    parser.add_argument("--sft-adapter", nargs="+", default=None, help="先按顺序合并进基础模型的 adapter")
     parser.add_argument("--adapter", default=None, help="再挂上去的 adapter（只用正例继续 SFT 那一版）")
     parser.add_argument("--scenario", default="hotel", choices=("ecommerce", "hotel"))
     parser.add_argument("--split", default="train", help="只用训练集采样，不碰评测集")
@@ -60,6 +60,14 @@ def main() -> None:
         help="配合 --tasks-from：挑全对 / 全错 / 有差异 / 全部的题",
     )
     parser.add_argument("--only-check", action="store_true", help="只保留需要先查资格的题")
+    parser.add_argument(
+        "--index-range",
+        nargs=2,
+        type=int,
+        default=None,
+        metavar=("LOW", "HIGH"),
+        help="只取每种组合里序号在 [LOW, HIGH] 的题；复测时避开训练示范用的第 0 道",
+    )
     parser.add_argument("--limit", type=int, default=None, help="只跑 N 道题，冒烟测试用")
     parser.add_argument("--device", default="cpu", help="cpu 或 cuda")
     parser.add_argument("--dtype", default=None, help="float32、bfloat16 或 float16；不填用默认值")
@@ -75,6 +83,9 @@ def main() -> None:
         tasks = [task for task in tasks if task.task_id in wanted]
     if args.only_check:
         tasks = [task for task in tasks if any(spec.tool.startswith("check_") for spec in task.required_calls)]
+    if args.index_range:
+        low, high = args.index_range
+        tasks = [task for task in tasks if low <= task_index(task.task_id) <= high]
     needs_check = [any(spec.tool.startswith("check_") for spec in task.required_calls) for task in tasks]
     print(
         f"场景：{args.scenario}    划分：{args.split}    {len(tasks)} 道题 × {args.samples} 条轨迹"

@@ -61,6 +61,14 @@ def group_stats(rewards: list[list[int]], needs_check: list[bool]) -> GroupStats
     )
 
 
+def task_index(task_id: str) -> int:
+    """任务编号末尾的序号：``hotel_simple_call_d1_train_0002`` -> 2。
+
+    复测要换一批同规模的训练题：训练示范用的是每种组合的第 0 道，复测就取后面的。
+    """
+    return int(task_id.rsplit("_", 1)[-1])
+
+
 def select_task_ids(by_task: dict[str, list[int]], select: str = "all") -> set[str]:
     """从一次试验的 ``by_task`` 里挑题，供复测用。
 

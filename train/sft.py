@@ -98,7 +98,12 @@ def main() -> None:
     """解析参数、训练、保存 adapter。"""
     parser = argparse.ArgumentParser(description="LoRA 监督微调")
     parser.add_argument("--model-path", required=True, help="基础模型目录")
-    parser.add_argument("--sft-adapter", default=None, help="从这个 adapter 出发继续训练：先合并进基础模型，再挂一个新 LoRA")
+    parser.add_argument(
+        "--sft-adapter",
+        nargs="+",
+        default=None,
+        help="从这个（或这些）adapter 出发继续训练：按给出的顺序逐个合并进基础模型，再挂一个新 LoRA",
+    )
     parser.add_argument("--data", default="data/sft_train.jsonl", help="SFT 数据")
     parser.add_argument("--tools", default="data/tools.json", help="工具说明")
     parser.add_argument("--output", default="checkpoints/sft", help="adapter 保存目录")
@@ -131,10 +136,11 @@ def main() -> None:
         print(f"警告：{truncated} 条序列超过 {args.max_length}，会被截断", flush=True)
 
     model = AutoModelForImageTextToText.from_pretrained(args.model_path, dtype=torch.bfloat16)
-    if args.sft_adapter:
-        # 从已有 adapter 出发继续训练：先把它合并进基础模型，再挂一个新的 LoRA。
-        # 「只用正例继续 SFT」那组对照走这条路，做法和 DPO 组一致（DPO 也是合并 SFT adapter 后挂新 LoRA）。
-        model = PeftModel.from_pretrained(model, args.sft_adapter).merge_and_unload()
+    for adapter in args.sft_adapter or []:
+        # 从已有 adapter 出发继续训练：按顺序逐个合并进基础模型，再挂一个新的 LoRA。
+        # 「只用正例继续 SFT」那组对照走这条路，做法和 DPO 组一致；扩展计划里从最终配置
+        # （SFT + 只用正例继续 SFT 两个 adapter）出发的组要给两个路径。
+        model = PeftModel.from_pretrained(model, adapter).merge_and_unload()
     model.to("cuda")
     # 训练时用不到 KV 缓存，关掉省显存。
     model.config.use_cache = False

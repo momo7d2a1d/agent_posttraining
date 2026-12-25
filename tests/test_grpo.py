@@ -5,7 +5,7 @@
 
 import torch
 
-from train.grpo import compute_advantages, ratio_stats, token_count, token_logprobs, turn_loss
+from train.grpo import compute_advantages, ratio_stats, token_count, token_logprobs, turn_loss, turn_nll
 
 
 class FakeOutput:
@@ -92,3 +92,11 @@ def test_ratio_stats_are_one_before_any_update():
     assert abs(stats["mean"] - 1.0) < 1e-6
     assert abs(stats["min"] - 1.0) < 1e-6
     assert abs(stats["max"] - 1.0) < 1e-6
+
+
+def test_turn_nll_is_minus_the_sum_of_reference_logprobs():
+    """筛选 SFT 那一臂的损失：策略没变时，一轮的对数似然就是参考概率之和的相反数。"""
+    model = FakeModel()
+    turn = _turn(model, [1, 2], [3, 4])
+    nll = turn_nll(model, turn, torch.device("cpu"))
+    assert abs(float(nll.detach()) + sum(turn["logprobs"])) < 1e-6

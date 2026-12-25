@@ -16,10 +16,15 @@
       --device cuda --dtype bfloat16
 
 ``--sft-adapter`` 给的是起点策略：按顺序合并进基础模型，再挂一个新的 LoRA 来更新。
+
+``--mode`` 选更新规则：``grpo`` 用组内相对优势做策略更新，``filtered`` 每组随机挑一条成功轨迹做 SFT。
+两臂用同样的任务、同样的采样种子、同样的更新次数和学习率，只有更新规则不同——这样才能把
+「在线更新值不值得」归因到规则本身。
 """
 
 import argparse
 import json
+import random
 import sys
 import time
 from pathlib import Path
@@ -81,6 +86,15 @@ def reference_logprobs(model, turn: dict, device) -> list[float]:
     比值会被数值噪声主导——自检里更新前的比值均值是 1，但单个 token 在 0.78~1.27 之间。
     """
     return token_logprobs(model, turn["prompt_ids"], turn["generated_ids"], device).tolist()
+
+
+def turn_nll(model, turn: dict, device) -> torch.Tensor:
+    """一轮生成的对数似然（按 token 求和，取负号就是 SFT 的损失）。
+
+    「筛选成功轨迹做 SFT」那一臂用它：只学模型自己生成的 token，
+    和 ``turn_loss`` 一样必须逐轮反向传播，否则几轮的计算图会同时留在显存里。
+    """
+    return -token_logprobs(model, turn["prompt_ids"], turn["generated_ids"], device).sum()
 
 
 def token_count(turns: list[dict]) -> int:
@@ -167,6 +181,19 @@ def main() -> None:
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--dtype", default=None)
     parser.add_argument("--max-new-tokens", type=int, default=512)
+    parser.add_argument(
+        "--mode",
+        default="grpo",
+        choices=("grpo", "filtered"),
+        help="grpo：组内相对优势的策略更新；filtered：每组随机挑一条成功轨迹做 SFT",
+    )
+    parser.add_argument("--output", default=None, help="训练完把新的 LoRA adapter 存到这里")
+    parser.add_argument(
+        "--diagnostics",
+        default="first",
+        choices=("all", "first", "none"),
+        help="更新前后的概率比什么时候算：第一次、每次、还是不算（正式跑建议 first）",
+    )
     parser.add_argument("--out", default=None, help="把每次更新的自检数字写成 jsonl")
     args = parser.parse_args()
 
@@ -245,37 +272,59 @@ def main() -> None:
                 attempts.append({"turns": recorder.turns, "reward": binary_reward(result)})
             groups.append(attempts)
 
-        # 采样完立刻用更新时的前向路径重算参考概率（见 reference_logprobs）。
-        for attempts in groups:
-            for item in attempts:
-                for turn in item["turns"]:
-                    turn["logprobs"] = reference_logprobs(policy.model, turn, args.device)
+        # 采样完立刻用更新时的前向路径重算参考概率（见 reference_logprobs）。筛选 SFT 不用比值，跳过。
+        if args.mode == "grpo":
+            for attempts in groups:
+                for item in attempts:
+                    for turn in item["turns"]:
+                        turn["logprobs"] = reference_logprobs(policy.model, turn, args.device)
         if args.device == "cuda":
             torch.cuda.empty_cache()
         # 更新前：策略还没变，新旧概率比应该正好是 1。这一步必须关着 dropout 算，
         # 否则比值会被 dropout 的噪声带偏，自检就失去意义。
-        ratios_before = [
-            ratio_stats(policy.model, item["turns"], args.device) for attempts in groups for item in attempts
-        ]
+        want_diagnostics = args.diagnostics == "all" or (args.diagnostics == "first" and update == 1)
+        ratios_before = (
+            [ratio_stats(policy.model, item["turns"], args.device) for attempts in groups for item in attempts]
+            if want_diagnostics and args.mode == "grpo"
+            else []
+        )
 
         set_training(policy.model, True)
         policy.model.config.use_cache = False
         optimizer.zero_grad()
         losses = []
         positive_advantage = 0
-        for attempts in groups:
-            advantages = compute_advantages([item["reward"] for item in attempts])
-            if advantages is None:
-                skipped += 1
-                continue
-            for item, advantage in zip(attempts, advantages):
-                if advantage > 0:
-                    positive_advantage += 1
+        if args.mode == "grpo":
+            for attempts in groups:
+                advantages = compute_advantages([item["reward"] for item in attempts])
+                if advantages is None:
+                    skipped += 1
+                    continue
+                for item, advantage in zip(attempts, advantages):
+                    if advantage > 0:
+                        positive_advantage += 1
+                    total_tokens = max(token_count(item["turns"]), 1)
+                    trajectory_loss = 0.0
+                    for turn in item["turns"]:
+                        # 每轮算完立刻反向传播，显存里只留一轮的计算图。
+                        loss = turn_loss(policy.model, turn, advantage, args.device) / total_tokens
+                        loss.backward()
+                        trajectory_loss += float(loss.detach())
+                    losses.append(trajectory_loss)
+                    used += 1
+        else:
+            # 筛选成功轨迹做 SFT：每组随机挑一条成功的学；一组都没成功就跳过这一组。
+            chooser = random.Random(f"{args.seed}|{update}")
+            for attempts in groups:
+                successes = [item for item in attempts if item["reward"] == 1]
+                if not successes:
+                    skipped += 1
+                    continue
+                item = chooser.choice(successes)
                 total_tokens = max(token_count(item["turns"]), 1)
                 trajectory_loss = 0.0
                 for turn in item["turns"]:
-                    # 每轮算完立刻反向传播，显存里只留一轮的计算图。
-                    loss = turn_loss(policy.model, turn, advantage, args.device) / total_tokens
+                    loss = turn_nll(policy.model, turn, args.device) / total_tokens
                     loss.backward()
                     trajectory_loss += float(loss.detach())
                 losses.append(trajectory_loss)
@@ -294,26 +343,40 @@ def main() -> None:
             torch.cuda.empty_cache()
 
         set_training(policy.model, False)
-        ratios_after = [ratio_stats(policy.model, item["turns"], args.device) for attempts in groups for item in attempts]
+        ratios_after = (
+            [ratio_stats(policy.model, item["turns"], args.device) for attempts in groups for item in attempts]
+            if want_diagnostics and args.mode == "grpo"
+            else []
+        )
+
+        def _mean(items, key):
+            return sum(item[key] for item in items) / len(items) if items else None
+
         record = {
             "update": update,
+            "mode": args.mode,
             "groups": len(groups),
             "used_trajectories": len(losses),
             "positive_advantage": positive_advantage,
             "loss_mean": sum(losses) / len(losses),
             "grad_norm": grad_norm,
-            "ratio_before_mean": sum(item["mean"] for item in ratios_before) / len(ratios_before),
-            "ratio_before_min": min(item["min"] for item in ratios_before),
-            "ratio_before_max": max(item["max"] for item in ratios_before),
-            "ratio_after_mean": sum(item["mean"] for item in ratios_after) / len(ratios_after),
-            "ratio_after_min": min(item["min"] for item in ratios_after),
-            "ratio_after_max": max(item["max"] for item in ratios_after),
+            "ratio_before_mean": _mean(ratios_before, "mean"),
+            "ratio_before_min": min((item["min"] for item in ratios_before), default=None),
+            "ratio_before_max": max((item["max"] for item in ratios_before), default=None),
+            "ratio_after_mean": _mean(ratios_after, "mean"),
+            "ratio_after_min": min((item["min"] for item in ratios_after), default=None),
+            "ratio_after_max": max((item["max"] for item in ratios_after), default=None),
             "seconds": time.perf_counter() - started,
         }
         records.append(record)
         print(json.dumps(record, ensure_ascii=False), flush=True)
 
     print(f"跳过（全对或全错）的组 {skipped} 个，用上的轨迹 {used} 条", flush=True)
+    if args.output:
+        out_dir = Path(args.output)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        policy.model.save_pretrained(out_dir)
+        print(f"adapter 已保存到 {out_dir}", flush=True)
     if args.out:
         path = Path(args.out)
         path.parent.mkdir(parents=True, exist_ok=True)

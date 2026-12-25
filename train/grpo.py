@@ -74,8 +74,13 @@ def grpo_loss(model, turns: list[dict], advantage: float, device) -> torch.Tenso
     return total / max(count, 1)
 
 
+@torch.no_grad()
 def ratio_stats(model, turns: list[dict], device) -> dict:
-    """更新前后概率比的统计，用来自检：策略没变时应该正好是 1。"""
+    """更新前后概率比的统计，用来自检：策略没变时应该正好是 1。
+
+    纯诊断，必须关掉梯度：否则每次前向都会留下一份计算图，几十条轨迹的图堆在显存里，
+    第一次实测就把 31 GB 的卡撑爆了。
+    """
     ratios = []
     for turn in turns:
         new = token_logprobs(model, turn["prompt_ids"], turn["generated_ids"], device)
@@ -221,6 +226,8 @@ def main() -> None:
                 attempts.append({"turns": recorder.turns, "reward": binary_reward(result)})
             groups.append(attempts)
 
+        if args.device == "cuda":
+            torch.cuda.empty_cache()
         # 更新前：策略还没变，新旧概率比应该正好是 1。这一步必须关着 dropout 算，
         # 否则比值会被 dropout 的噪声带偏，自检就失去意义。
         ratios_before = [
@@ -254,6 +261,8 @@ def main() -> None:
             )
         )
         optimizer.step()
+        if args.device == "cuda":
+            torch.cuda.empty_cache()
 
         set_training(policy.model, False)
         ratios_after = [ratio_stats(policy.model, item["turns"], args.device) for attempts in groups for item in attempts]

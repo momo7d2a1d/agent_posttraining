@@ -72,6 +72,17 @@ def turn_loss(model, turn: dict, advantage: float, device) -> torch.Tensor:
     return (-advantage * torch.exp(new - old)).sum()
 
 
+@torch.no_grad()
+def reference_logprobs(model, turn: dict, device) -> list[float]:
+    """用和更新时同一条前向路径，重算采样那一刻每个生成 token 的对数概率。
+
+    采样时 ``generate`` 用 KV 缓存算 logits，和「整段重新前向」在 bf16 下有细微差别；
+    分布又很尖，单个 token 的概率实测能差 20% 以上。直接拿它当重要性比值的分母，
+    比值会被数值噪声主导——自检里更新前的比值均值是 1，但单个 token 在 0.78~1.27 之间。
+    """
+    return token_logprobs(model, turn["prompt_ids"], turn["generated_ids"], device).tolist()
+
+
 def token_count(turns: list[dict]) -> int:
     """一条轨迹里模型自己生成的 token 总数，用来把损失归一化。"""
     return sum(len(turn["generated_ids"]) for turn in turns)
@@ -146,7 +157,12 @@ def main() -> None:
     parser.add_argument("--learning-rate", type=float, default=1e-6, help="在线更新对学习率很敏感，默认给很小")
     parser.add_argument("--lora-r", type=int, default=16)
     parser.add_argument("--lora-alpha", type=int, default=32)
-    parser.add_argument("--lora-dropout", type=float, default=0.05)
+    parser.add_argument(
+        "--lora-dropout",
+        type=float,
+        default=0.0,
+        help="在线更新的步子很小，dropout 只会给概率比加噪声，默认关掉",
+    )
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--dtype", default=None)
@@ -229,6 +245,11 @@ def main() -> None:
                 attempts.append({"turns": recorder.turns, "reward": binary_reward(result)})
             groups.append(attempts)
 
+        # 采样完立刻用更新时的前向路径重算参考概率（见 reference_logprobs）。
+        for attempts in groups:
+            for item in attempts:
+                for turn in item["turns"]:
+                    turn["logprobs"] = reference_logprobs(policy.model, turn, args.device)
         if args.device == "cuda":
             torch.cuda.empty_cache()
         # 更新前：策略还没变，新旧概率比应该正好是 1。这一步必须关着 dropout 算，

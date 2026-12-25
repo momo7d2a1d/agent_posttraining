@@ -69,6 +69,26 @@ def task_index(task_id: str) -> int:
     return int(task_id.rsplit("_", 1)[-1])
 
 
+def filter_tasks(tasks, *, wanted_ids: set[str] | None = None, only_check: bool = False, index_range: tuple[int, int] | None = None) -> list:
+    """按条件筛题：题号集合、是否需要先查资格、序号区间。
+
+    Args:
+        tasks: 任务对象列表，每个要有 ``task_id`` 和 ``required_calls``。
+        wanted_ids: 只留这些题号；None 表示不按题号筛。
+        only_check: 只留必需调用里带 ``check_`` 开头工具的题（需要先查资格）。
+        index_range: 只留序号在 ``[low, high]`` 里的题；None 表示不按序号筛。
+    """
+    picked = list(tasks)
+    if wanted_ids is not None:
+        picked = [task for task in picked if task.task_id in wanted_ids]
+    if only_check:
+        picked = [task for task in picked if any(spec.tool.startswith("check_") for spec in task.required_calls)]
+    if index_range is not None:
+        low, high = index_range
+        picked = [task for task in picked if low <= task_index(task.task_id) <= high]
+    return picked
+
+
 def select_task_ids(by_task: dict[str, list[int]], select: str = "all") -> set[str]:
     """从一次试验的 ``by_task`` 里挑题，供复测用。
 

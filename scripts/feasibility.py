@@ -28,7 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import torch
 
 from eval import run_task
-from eval.feasibility import binary_reward, decide, group_stats, select_task_ids, task_index
+from eval.feasibility import binary_reward, decide, filter_tasks, group_stats, select_task_ids
 from hotel import generate_hotel_tasks
 from model.qwen import QwenModel
 from scripts.run_baseline import take_sample
@@ -77,15 +77,16 @@ def main() -> None:
 
     generate = generate_hotel_tasks if args.scenario == "hotel" else generate_tasks
     tasks = take_sample(generate(args.split, per_combo=args.per_combo, seed=args.seed), args.limit)
+    wanted = None
     if args.tasks_from:
         previous = json.loads(Path(args.tasks_from).read_text(encoding="utf-8"))["by_task"]
         wanted = select_task_ids(previous, args.select)
-        tasks = [task for task in tasks if task.task_id in wanted]
-    if args.only_check:
-        tasks = [task for task in tasks if any(spec.tool.startswith("check_") for spec in task.required_calls)]
-    if args.index_range:
-        low, high = args.index_range
-        tasks = [task for task in tasks if low <= task_index(task.task_id) <= high]
+    tasks = filter_tasks(
+        tasks,
+        wanted_ids=wanted,
+        only_check=args.only_check,
+        index_range=tuple(args.index_range) if args.index_range else None,
+    )
     needs_check = [any(spec.tool.startswith("check_") for spec in task.required_calls) for task in tasks]
     print(
         f"场景：{args.scenario}    划分：{args.split}    {len(tasks)} 道题 × {args.samples} 条轨迹"
@@ -107,10 +108,10 @@ def main() -> None:
     started = time.perf_counter()
     saved: list[dict] = []
     rewards: list[list[int]] = []
-    for task_index, task in enumerate(tasks):
+    for position, task in enumerate(tasks):
         attempts: list[int] = []
         for attempt in range(args.samples):
-            seed = args.seed * 1_000_000 + task_index * 1_000 + attempt
+            seed = args.seed * 1_000_000 + position * 1_000 + attempt
             model.use_sampling(args.temperature, seed)
             tokens_before = model.generated_tokens
             attempt_started = time.perf_counter()
@@ -131,7 +132,7 @@ def main() -> None:
                 }
             )
             print(
-                f"[{task_index + 1}/{len(tasks)}] 第 {attempt + 1}/{args.samples} 条  奖励 {reward}  "
+                f"[{position + 1}/{len(tasks)}] 第 {attempt + 1}/{args.samples} 条  奖励 {reward}  "
                 f"{task.task_id}  {result.turns} 轮  {elapsed:.1f} 秒",
                 flush=True,
             )

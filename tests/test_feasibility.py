@@ -91,3 +91,36 @@ def test_task_index_reads_the_trailing_number():
 
     assert task_index("hotel_simple_call_d1_train_0002") == 2
     assert task_index("missing_info_d3_eval_unseen_0011") == 11
+
+
+def test_filter_tasks_applies_all_conditions():
+    """筛题：题号集合、是否需要先查资格、序号区间，三个条件可以叠加。"""
+    from types import SimpleNamespace
+
+    from eval.feasibility import filter_tasks
+
+    def task(task_id, tools):
+        return SimpleNamespace(task_id=task_id, required_calls=[SimpleNamespace(tool=tool) for tool in tools])
+
+    tasks = [
+        task("hotel_a_d1_train_0000", ["check_cancel", "cancel_booking"]),
+        task("hotel_a_d1_train_0001", ["check_cancel"]),
+        task("hotel_a_d1_train_0002", ["get_booking"]),
+        task("hotel_b_d1_train_0003", ["check_cancel"]),
+    ]
+    ids = lambda picked: [item.task_id for item in picked]  # noqa: E731
+    assert ids(filter_tasks(tasks)) == [item.task_id for item in tasks]
+    assert ids(filter_tasks(tasks, wanted_ids={"hotel_a_d1_train_0001", "hotel_b_d1_train_0003"})) == [
+        "hotel_a_d1_train_0001",
+        "hotel_b_d1_train_0003",
+    ]
+    assert ids(filter_tasks(tasks, only_check=True)) == [
+        "hotel_a_d1_train_0000",
+        "hotel_a_d1_train_0001",
+        "hotel_b_d1_train_0003",
+    ]
+    assert ids(filter_tasks(tasks, index_range=(1, 2))) == ["hotel_a_d1_train_0001", "hotel_a_d1_train_0002"]
+    assert ids(filter_tasks(tasks, only_check=True, index_range=(1, 3))) == [
+        "hotel_a_d1_train_0001",
+        "hotel_b_d1_train_0003",
+    ]

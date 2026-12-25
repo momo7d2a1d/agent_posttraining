@@ -15,3 +15,6 @@ __pycache__/
 logs/
 # 评测轨迹每份几 MB，指标（metrics.json）进版本库，轨迹不进
 reports/*/trajectories.jsonl
+
+# 云端带回来的运行日志放在仓库根目录，只在本机留档（logs/ 已经是忽略的）
+/*.log

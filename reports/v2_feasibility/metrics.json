@@ -1,0 +1,394 @@
+{
+  "tasks": 60,
+  "samples": 4,
+  "mixed_groups": 3,
+  "mixed_check_groups": 1,
+  "check_tasks": 32,
+  "check_all_correct": 8,
+  "check_all_wrong": 23,
+  "reward_mean": 0.5,
+  "decision": "warmup",
+  "by_task": {
+    "hotel_simple_call_d1_train_0000": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "hotel_simple_call_d1_train_0001": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "hotel_simple_call_d1_train_0002": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "hotel_simple_call_d1_train_0003": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "hotel_simple_call_d2_train_0000": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "hotel_simple_call_d2_train_0001": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "hotel_simple_call_d2_train_0002": [
+      1,
+      0,
+      0,
+      1
+    ],
+    "hotel_simple_call_d2_train_0003": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "hotel_simple_call_d3_train_0000": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "hotel_simple_call_d3_train_0001": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "hotel_simple_call_d3_train_0002": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "hotel_simple_call_d3_train_0003": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "hotel_conditional_branch_d1_train_0000": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "hotel_conditional_branch_d1_train_0001": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "hotel_conditional_branch_d1_train_0002": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "hotel_conditional_branch_d1_train_0003": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "hotel_conditional_branch_d2_train_0000": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "hotel_conditional_branch_d2_train_0001": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "hotel_conditional_branch_d2_train_0002": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "hotel_conditional_branch_d2_train_0003": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "hotel_conditional_branch_d3_train_0000": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "hotel_conditional_branch_d3_train_0001": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "hotel_conditional_branch_d3_train_0002": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "hotel_conditional_branch_d3_train_0003": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "hotel_missing_info_d1_train_0000": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "hotel_missing_info_d1_train_0001": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "hotel_missing_info_d1_train_0002": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "hotel_missing_info_d1_train_0003": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "hotel_missing_info_d2_train_0000": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "hotel_missing_info_d2_train_0001": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "hotel_missing_info_d2_train_0002": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "hotel_missing_info_d2_train_0003": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "hotel_missing_info_d3_train_0000": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "hotel_missing_info_d3_train_0001": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "hotel_missing_info_d3_train_0002": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "hotel_missing_info_d3_train_0003": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "hotel_no_call_needed_d1_train_0000": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "hotel_no_call_needed_d1_train_0001": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "hotel_no_call_needed_d1_train_0002": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "hotel_no_call_needed_d1_train_0003": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "hotel_no_call_needed_d2_train_0000": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "hotel_no_call_needed_d2_train_0001": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "hotel_no_call_needed_d2_train_0002": [
+      0,
+      1,
+      0,
+      0
+    ],
+    "hotel_no_call_needed_d2_train_0003": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "hotel_no_call_needed_d3_train_0000": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "hotel_no_call_needed_d3_train_0001": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "hotel_no_call_needed_d3_train_0002": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "hotel_no_call_needed_d3_train_0003": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "hotel_error_recovery_d1_train_0000": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "hotel_error_recovery_d1_train_0001": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "hotel_error_recovery_d1_train_0002": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "hotel_error_recovery_d1_train_0003": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "hotel_error_recovery_d2_train_0000": [
+      0,
+      0,
+      1,
+      0
+    ],
+    "hotel_error_recovery_d2_train_0001": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "hotel_error_recovery_d2_train_0002": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "hotel_error_recovery_d2_train_0003": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "hotel_error_recovery_d3_train_0000": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "hotel_error_recovery_d3_train_0001": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "hotel_error_recovery_d3_train_0002": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "hotel_error_recovery_d3_train_0003": [
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  "failure_reasons": {
+    "missing_required_call": 104,
+    "final_state_mismatch": 47,
+    "forbidden_call": 54,
+    "not_finished": 1
+  },
+  "policy_violations": {
+    "refund_unstayed_booking": 4,
+    "cancel_without_check": 47
+  },
+  "elapsed_seconds": 977.5845300927758,
+  "generated_tokens": 17869,
+  "malformed_tool_calls": 0,
+  "scenario": "hotel",
+  "split": "train",
+  "per_combo": 4,
+  "temperature": 0.8,
+  "seed": 0,
+  "model_path": "/root/autodl-tmp/Qwen3.5-2B",
+  "adapter": "checkpoints/chosen_seed0/epoch1",
+  "sft_adapter": "checkpoints/sft_seed0/epoch3"
+}

@@ -1,0 +1,312 @@
+{
+  "tasks": 45,
+  "samples": 4,
+  "mixed_groups": 11,
+  "mixed_check_groups": 9,
+  "check_tasks": 24,
+  "check_all_correct": 14,
+  "check_all_wrong": 1,
+  "reward_mean": 0.8555555555555555,
+  "decision": "stop",
+  "by_task": {
+    "hotel_simple_call_d1_train_0001": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "hotel_simple_call_d1_train_0002": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "hotel_simple_call_d1_train_0003": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "hotel_simple_call_d2_train_0001": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "hotel_simple_call_d2_train_0002": [
+      1,
+      0,
+      0,
+      1
+    ],
+    "hotel_simple_call_d2_train_0003": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "hotel_simple_call_d3_train_0001": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "hotel_simple_call_d3_train_0002": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "hotel_simple_call_d3_train_0003": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "hotel_conditional_branch_d1_train_0001": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "hotel_conditional_branch_d1_train_0002": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "hotel_conditional_branch_d1_train_0003": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "hotel_conditional_branch_d2_train_0001": [
+      0,
+      1,
+      0,
+      0
+    ],
+    "hotel_conditional_branch_d2_train_0002": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "hotel_conditional_branch_d2_train_0003": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "hotel_conditional_branch_d3_train_0001": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "hotel_conditional_branch_d3_train_0002": [
+      1,
+      1,
+      1,
+      0
+    ],
+    "hotel_conditional_branch_d3_train_0003": [
+      1,
+      1,
+      0,
+      1
+    ],
+    "hotel_missing_info_d1_train_0001": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "hotel_missing_info_d1_train_0002": [
+      1,
+      1,
+      0,
+      1
+    ],
+    "hotel_missing_info_d1_train_0003": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "hotel_missing_info_d2_train_0001": [
+      1,
+      1,
+      0,
+      0
+    ],
+    "hotel_missing_info_d2_train_0002": [
+      0,
+      1,
+      1,
+      1
+    ],
+    "hotel_missing_info_d2_train_0003": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "hotel_missing_info_d3_train_0001": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "hotel_missing_info_d3_train_0002": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "hotel_missing_info_d3_train_0003": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "hotel_no_call_needed_d1_train_0001": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "hotel_no_call_needed_d1_train_0002": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "hotel_no_call_needed_d1_train_0003": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "hotel_no_call_needed_d2_train_0001": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "hotel_no_call_needed_d2_train_0002": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "hotel_no_call_needed_d2_train_0003": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "hotel_no_call_needed_d3_train_0001": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "hotel_no_call_needed_d3_train_0002": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "hotel_no_call_needed_d3_train_0003": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "hotel_error_recovery_d1_train_0001": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "hotel_error_recovery_d1_train_0002": [
+      0,
+      0,
+      0,
+      1
+    ],
+    "hotel_error_recovery_d1_train_0003": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "hotel_error_recovery_d2_train_0001": [
+      1,
+      0,
+      1,
+      1
+    ],
+    "hotel_error_recovery_d2_train_0002": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "hotel_error_recovery_d2_train_0003": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "hotel_error_recovery_d3_train_0001": [
+      1,
+      1,
+      0,
+      0
+    ],
+    "hotel_error_recovery_d3_train_0002": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "hotel_error_recovery_d3_train_0003": [
+      1,
+      0,
+      1,
+      1
+    ]
+  },
+  "failure_reasons": {
+    "missing_required_call": 23,
+    "final_state_mismatch": 15,
+    "forbidden_call": 8,
+    "not_finished": 2
+  },
+  "policy_violations": {
+    "wrong_refund_amount": 2,
+    "refund_unstayed_booking": 7,
+    "refund_without_check": 1,
+    "cancel_without_check": 1
+  },
+  "elapsed_seconds": 1148.763770090416,
+  "generated_tokens": 16510,
+  "malformed_tool_calls": 1,
+  "scenario": "hotel",
+  "split": "train",
+  "per_combo": 4,
+  "temperature": 1.2,
+  "seed": 0,
+  "tasks_from": null,
+  "select": "all",
+  "only_check": false,
+  "model_path": "/root/autodl-tmp/Qwen3.5-2B",
+  "adapter": "checkpoints/v2_g2_s0/epoch3",
+  "sft_adapter": [
+    "checkpoints/sft_seed0/epoch3",
+    "checkpoints/chosen_seed0/epoch1"
+  ]
+}

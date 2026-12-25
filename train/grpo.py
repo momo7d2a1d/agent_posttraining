@@ -352,10 +352,16 @@ def main() -> None:
         def _mean(items, key):
             return sum(item[key] for item in items) / len(items) if items else None
 
+        all_rewards = [item["reward"] for attempts in groups for item in attempts]
         record = {
             "update": update,
             "mode": args.mode,
             "groups": len(groups),
+            # 这一轮采样出来的平均奖励和有差异的组数：训练有没有在涨，看这两个数最直接。
+            "reward_mean": sum(all_rewards) / len(all_rewards) if all_rewards else None,
+            "mixed_groups": len(groups) - sum(
+                1 for attempts in groups if compute_advantages([item["reward"] for item in attempts]) is None
+            ),
             "used_trajectories": len(losses),
             "positive_advantage": positive_advantage,
             "loss_mean": sum(losses) / len(losses),

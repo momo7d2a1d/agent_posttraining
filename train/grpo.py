@@ -59,19 +59,22 @@ def token_logprobs(model, prompt_ids: list[int], generated_ids: list[int], devic
     return torch.log_softmax(window, dim=-1).gather(1, targets).squeeze(1)
 
 
-def grpo_loss(model, turns: list[dict], advantage: float, device) -> torch.Tensor:
-    """一条轨迹的损失：优势乘以「更新后概率 / 采样时概率」，只对模型自己生成的 token 求。
+def turn_loss(model, turn: dict, advantage: float, device) -> torch.Tensor:
+    """一轮生成的损失：优势乘以「更新后概率 / 采样时概率」，对这一轮的 token 求和。
+
+    调用方必须**算完一轮就立刻反向传播**。一条轨迹的几轮不能先加起来再反向传播——
+    那样几轮的计算图会同时留在显存里，单轮就要 25 GB 左右，叠起来第一次实测就 OOM。
 
     没做裁剪也没加 KL——先验证最小版本能跑通，裁剪和 KL 是扩训前再定的事。
     """
-    total = torch.zeros((), device=device)
-    count = 0
-    for turn in turns:
-        new = token_logprobs(model, turn["prompt_ids"], turn["generated_ids"], device)
-        old = torch.tensor(turn["logprobs"], dtype=new.dtype, device=device)
-        total = total + (-advantage * torch.exp(new - old)).sum()
-        count += new.numel()
-    return total / max(count, 1)
+    new = token_logprobs(model, turn["prompt_ids"], turn["generated_ids"], device)
+    old = torch.tensor(turn["logprobs"], dtype=new.dtype, device=device)
+    return (-advantage * torch.exp(new - old)).sum()
+
+
+def token_count(turns: list[dict]) -> int:
+    """一条轨迹里模型自己生成的 token 总数，用来把损失归一化。"""
+    return sum(len(turn["generated_ids"]) for turn in turns)
 
 
 @torch.no_grad()
@@ -247,9 +250,14 @@ def main() -> None:
             for item, advantage in zip(attempts, advantages):
                 if advantage > 0:
                     positive_advantage += 1
-                loss = grpo_loss(policy.model, item["turns"], advantage, args.device)
-                loss.backward()
-                losses.append(float(loss.detach()))
+                total_tokens = max(token_count(item["turns"]), 1)
+                trajectory_loss = 0.0
+                for turn in item["turns"]:
+                    # 每轮算完立刻反向传播，显存里只留一轮的计算图。
+                    loss = turn_loss(policy.model, turn, advantage, args.device) / total_tokens
+                    loss.backward()
+                    trajectory_loss += float(loss.detach())
+                losses.append(trajectory_loss)
                 used += 1
         if not losses:
             print(f"第 {update} 次更新：这一批全是全对或全错，没有可用的组，跳过。", flush=True)

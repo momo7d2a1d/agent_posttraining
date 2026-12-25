@@ -5,7 +5,7 @@
 
 import torch
 
-from train.grpo import compute_advantages, grpo_loss, ratio_stats, token_logprobs
+from train.grpo import compute_advantages, ratio_stats, token_count, token_logprobs, turn_loss
 
 
 class FakeOutput:
@@ -60,16 +60,25 @@ def test_token_logprobs_reads_the_generated_positions():
     assert torch.allclose(got, expected)
 
 
-def test_loss_equals_minus_advantage_when_policy_unchanged():
-    """更新前新旧概率一样，比值是 1，损失就是 -优势（按 token 平均）。"""
-    model = FakeModel()
-    turns = []
-    for prompt_ids, generated_ids in (([1, 2], [3, 4]), ([2], [5, 6])):
-        logprobs = token_logprobs(model, prompt_ids, generated_ids, torch.device("cpu"))
-        turns.append({"prompt_ids": prompt_ids, "generated_ids": generated_ids, "logprobs": logprobs.tolist()})
+def _turn(model, prompt_ids, generated_ids):
+    logprobs = token_logprobs(model, prompt_ids, generated_ids, torch.device("cpu"))
+    return {"prompt_ids": prompt_ids, "generated_ids": generated_ids, "logprobs": logprobs.tolist()}
 
-    loss = grpo_loss(model, turns, advantage=0.5, device=torch.device("cpu"))
-    assert abs(float(loss.detach()) + 0.5) < 1e-6
+
+def test_turn_loss_is_minus_advantage_times_token_count():
+    """更新前新旧概率一样，比值是 1，一轮的损失就是 -优势 × 这一轮的 token 数。"""
+    model = FakeModel()
+    turn = _turn(model, [1, 2], [3, 4])
+    loss = turn_loss(model, turn, advantage=0.5, device=torch.device("cpu"))
+    assert abs(float(loss.detach()) + 0.5 * 2) < 1e-6
+
+
+def test_trajectory_mean_loss_is_minus_advantage():
+    """按 token 归一化之后，整条轨迹的损失就是 -优势。"""
+    model = FakeModel()
+    turns = [_turn(model, [1, 2], [3, 4]), _turn(model, [2], [5, 6])]
+    total = sum(turn_loss(model, turn, 0.5, torch.device("cpu")) for turn in turns) / token_count(turns)
+    assert abs(float(total.detach()) + 0.5) < 1e-6
 
 
 def test_ratio_stats_are_one_before_any_update():

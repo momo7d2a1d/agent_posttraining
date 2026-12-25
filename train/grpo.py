@@ -183,7 +183,6 @@ def main() -> None:
     for adapter in args.sft_adapter or []:
         policy.model = PeftModel.from_pretrained(policy.model, adapter).merge_and_unload()
     policy.model.to(args.device)
-    policy.model.config.use_cache = False
     targets = find_lora_targets(policy.model)
     print(f"LoRA 挂载 {len(targets)} 个线性层", flush=True)
     policy.model = get_peft_model(
@@ -211,6 +210,8 @@ def main() -> None:
         cursor = (cursor + args.groups_per_update) % max(len(tasks) - args.groups_per_update + 1, 1)
         groups = []
         set_training(policy.model, False)
+        # 采样要 KV 缓存才快；更新时关掉省显存。两步是串行的，不会同时占。
+        policy.model.config.use_cache = True
         for offset, task in enumerate(batch):
             attempts = []
             for attempt in range(args.samples):
@@ -221,6 +222,7 @@ def main() -> None:
             groups.append(attempts)
 
         set_training(policy.model, True)
+        policy.model.config.use_cache = False
         optimizer.zero_grad()
         losses = []
         ratios_before = []

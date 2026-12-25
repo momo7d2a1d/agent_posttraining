@@ -134,6 +134,45 @@ class QwenModel:
         self.generated_tokens += int(generated.shape[0])
         return self.tokenizer.decode(generated, skip_special_tokens=True)
 
+    def sample_with_logprobs(self, prompt: str) -> tuple[str, dict]:
+        """采样，并把真实输入、生成的 token 和采样时每一步的对数概率一起记下来。
+
+        在线更新要拿「采样时的概率」和「更新后的概率」算比值，所以必须存 token 和概率，
+        不能事后用解析出来的工具调用反推——重新分词可能和采样时不完全一致。
+
+        Returns:
+            (解码后的文本, ``{"prompt_ids", "generated_ids", "logprobs"}``)。
+            ``logprobs`` 是当前策略在采样那一刻给每个生成 token 的对数概率（温度缩放之前）。
+        """
+        torch.manual_seed(self.seed)
+        inputs = self.tokenizer(prompt, return_tensors="pt", add_special_tokens=False).to(self.device)
+        with torch.no_grad():
+            outputs = self.model.generate(
+                **inputs,
+                max_new_tokens=self.max_new_tokens,
+                do_sample=True,
+                temperature=self.temperature,
+                eos_token_id=self.tokenizer.eos_token_id,
+                pad_token_id=self.tokenizer.pad_token_id,
+                return_dict_in_generate=True,
+                # output_logits 给的是没经过温度缩放的原始 logits；output_scores 给的是采样时
+                # 实际用的分布（含温度），算重要性比值要的是前者。
+                output_logits=True,
+            )
+        prompt_ids = inputs["input_ids"][0]
+        generated = outputs.sequences[0][prompt_ids.shape[0] :]
+        logprobs = [
+            torch.log_softmax(step_logits[0].float(), dim=-1)[token].item()
+            for step_logits, token in zip(outputs.logits, generated)
+        ]
+        self.generated_tokens += int(generated.shape[0])
+        text = self.tokenizer.decode(generated, skip_special_tokens=True)
+        return text, {
+            "prompt_ids": prompt_ids.tolist(),
+            "generated_ids": generated.tolist(),
+            "logprobs": logprobs,
+        }
+
     def __call__(self, messages: list[dict], tools: list[dict]) -> ModelOutput:
         """ModelFn 接口：输入消息和工具说明，输出 ModelOutput。"""
         prompt = self.render_prompt(messages, tools)

@@ -221,11 +221,16 @@ def main() -> None:
                 attempts.append({"turns": recorder.turns, "reward": binary_reward(result)})
             groups.append(attempts)
 
+        # 更新前：策略还没变，新旧概率比应该正好是 1。这一步必须关着 dropout 算，
+        # 否则比值会被 dropout 的噪声带偏，自检就失去意义。
+        ratios_before = [
+            ratio_stats(policy.model, item["turns"], args.device) for attempts in groups for item in attempts
+        ]
+
         set_training(policy.model, True)
         policy.model.config.use_cache = False
         optimizer.zero_grad()
         losses = []
-        ratios_before = []
         positive_advantage = 0
         for attempts in groups:
             advantages = compute_advantages([item["reward"] for item in attempts])
@@ -235,7 +240,6 @@ def main() -> None:
             for item, advantage in zip(attempts, advantages):
                 if advantage > 0:
                     positive_advantage += 1
-                ratios_before.append(ratio_stats(policy.model, item["turns"], args.device))
                 loss = grpo_loss(policy.model, item["turns"], advantage, args.device)
                 loss.backward()
                 losses.append(float(loss.detach()))

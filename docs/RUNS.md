@@ -150,6 +150,28 @@ C~F 每组 3 个种子，D、E、F 共用同一种子的 C 权重（`checkpoints
 | `g_f_s2_eval` | F 困难负样本 DPO | 2 | eval | 93.3% | `checkpoints/dpo_hard_seed2/epoch1` | `checkpoints/sft_seed2/epoch3` |
 | `g_f_s2_unseen` | F 困难负样本 DPO | 2 | eval_unseen | 82.0% | `checkpoints/dpo_hard_seed2/epoch1` | `checkpoints/sft_seed2/epoch3` |
 
+## V2 扩展的运行（2026-12-25）
+
+V2 只研究酒店场景的负迁移怎么修，报告见 4.8。指标都在 `reports/v2_*/metrics.json`。
+起点都是最终配置：`--sft-adapter checkpoints/sft_seed0/epoch3 checkpoints/chosen_seed0/epoch1`。
+
+| 运行名 | 是什么 | checkpoint | 结果 |
+|---|---|---|---|
+| `v2_feasibility` | 零示范可行性：酒店 train 60 题 × 4 条，温度 0.8 | 最终配置 | 平均奖励 50.0%，3 题有差异 |
+| `v2_g2_hotel` / `v2_g2_ecom` | 15 道酒店示范后的两个场景评测 | `checkpoints/v2_g2_s0/epoch3` | 酒店 90.7% / 违规 6.0%，电商 100.0% |
+| `v2_g2_feasibility` | 同上，酒店 train 序号 1~3 共 45 题 × 4 条，温度 0.8 | 同上 | 5 题有差异 |
+| `v2_g2_feasibility_t12` | 同上，温度 1.2 | 同上 | 11 题有差异 |
+| `v2_g3_hotel` / `v2_g3_ecom` | 30 道酒店示范后的两个场景评测 | `checkpoints/v2_g3_s0/epoch3` | 酒店 95.3% / 违规 0.0%，电商 100.0% |
+| `v2_g3_feasibility` | 同上，序号 2~3 共 30 题 × 4 条，温度 0.8 | 同上 | 3 题有差异 |
+| `reports/v2_grpo_sanity.jsonl` | GRPO 5 次更新的自检 | 最终配置 + `v2_g2_s0/epoch3` + 新 LoRA（未保存） | 更新前概率比严格为 1 |
+| `v2_g1_hotel` / `v2_g1_ecom` | 基线复测（贪心解码，两个场景） | 最终配置 | 4.8 的对照行 |
+| `v2_g5_*` / `v2_g6_*` | 正式对照：在线 GRPO / 筛选成功轨迹 SFT | `checkpoints/v2_g5_s0`、`v2_g6_s0` | 2026-12-25 夜里在跑 |
+
+训练数据 `data/v2_mix1`（450 电商 + 15 酒店）和 `data/v2_mix2`（450 + 30）不在仓库里，
+用 `python -m datagen.build --per-combo 30 --hotel-per-combo 1 --ecommerce-sft data_regen/sft_train.jsonl --out data/v2_mix1`
+可以重建（`data_regen` 是重新生成的电商数据，现有 checkpoint 用的就是这一份）。
+`checkpoints/v2_*` 同样只在云端。
+
 ## 训练数据
 
 仓库里有三份训练数据，其中**一份是旧版**，不是训练现有 checkpoint 用的：

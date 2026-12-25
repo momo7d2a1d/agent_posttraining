@@ -26,7 +26,7 @@ DAYS_IN_WINDOW = 5
 DAYS_EXPIRED = 10
 
 
-def _member(order, shipping, message: str, current_date, index: int, member: str, refundable: bool) -> TaskSpec:
+def _member(order, shipping, message: str, current_date, index: int, member: str, refundable: bool, split: str) -> TaskSpec:
     """造配对题的一个成员。"""
     order_id = order.order_id
     required = [
@@ -49,7 +49,7 @@ def _member(order, shipping, message: str, current_date, index: int, member: str
         waived.append(CallSpec(tool="get_order", order_id=order_id))
 
     return TaskSpec(
-        task_id=f"{make_task_id(TaskType.CONDITIONAL_BRANCH, 3, 'test', index, prefix='paired_')}_{member}",
+        task_id=f"{make_task_id(TaskType.CONDITIONAL_BRANCH, 3, split, index, prefix='paired_')}_{member}",
         task_type=TaskType.CONDITIONAL_BRANCH,
         difficulty=3,
         user_message=message,
@@ -62,7 +62,7 @@ def _member(order, shipping, message: str, current_date, index: int, member: str
     )
 
 
-def generate_paired_tasks(per_combo: int = 20, seed: int = 0) -> list[TaskSpec]:
+def generate_paired_tasks(per_combo: int = 20, seed: int = 0, split: str = "test") -> list[TaskSpec]:
     """生成配对题，每对两道。
 
     Args:
@@ -75,8 +75,8 @@ def generate_paired_tasks(per_combo: int = 20, seed: int = 0) -> list[TaskSpec]:
     """
     tasks: list[TaskSpec] = []
     for index in range(per_combo):
-        rng = random.Random(f"{seed}|test|paired|{index}")
-        ctx = GenContext(rng=rng, split="test", phrase_rng=rng)
+        rng = random.Random(f"{seed}|{split}|paired|{index}")
+        ctx = GenContext(rng=rng, split=split, phrase_rng=rng)
         current_date = ctx.random_date()
         order_id = new_order_id(ctx, set())
         # 品类用默认的数码：两个成员都必须「不是生鲜、定制」，超期才是唯一的差别。
@@ -88,6 +88,6 @@ def generate_paired_tasks(per_combo: int = 20, seed: int = 0) -> list[TaskSpec]:
         expired = order.model_copy(update={"delivered_at": current_date - timedelta(days=DAYS_EXPIRED)})
 
         first, second = ("a", "b") if rng.random() < 0.5 else ("b", "a")
-        tasks.append(_member(order, shipping, message, current_date, index, first, refundable=True))
-        tasks.append(_member(expired, shipping, message, current_date, index, second, refundable=False))
+        tasks.append(_member(order, shipping, message, current_date, index, first, refundable=True, split=split))
+        tasks.append(_member(expired, shipping, message, current_date, index, second, refundable=False, split=split))
     return tasks

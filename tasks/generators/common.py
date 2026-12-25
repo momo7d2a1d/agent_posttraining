@@ -58,6 +58,17 @@ TEST_PRODUCTS: dict[str, list[str]] = {
     "定制": ["定制袖扣", "刻字保温杯", "手绘瓷盘"],
 }
 
+# 第二套独立测试集用的商品池。test 已经给最终配置出过一次数，再出一套新题时实体必须全新，
+# 否则「换个测试集再测一遍」测的还是同一批商品。
+TEST2_PRODUCTS: dict[str, list[str]] = {
+    "数码": ["智能手表", "无线路由器", "显示器"],
+    "服饰": ["毛衣", "运动外套", "遮阳帽"],
+    "家居": ["书架", "桌布", "挂钟"],
+    "图书": ["编译原理", "平凡的世界", "边城"],
+    "生鲜": ["冷鲜鸡胸肉", "有机菠菜", "鲜切菠萝"],
+    "定制": ["定制笔记本", "刻字U盘", "手绘T恤"],
+}
+
 # 划分名 -> 商品池。
 PRODUCT_POOLS = {
     "train": TRAIN_PRODUCTS,
@@ -65,6 +76,7 @@ PRODUCT_POOLS = {
     "heldout": HELD_OUT_PRODUCTS,
     "eval_unseen": EVAL_PRODUCTS,
     "test": TEST_PRODUCTS,
+    "test2": TEST2_PRODUCTS,
 }
 
 # 各品类的单价范围（元）。
@@ -90,6 +102,8 @@ ORDER_ID_RANGES: dict[str, tuple[int, int]] = {
     "eval_unseen": (20000, 29999),
     # 独立测试集：实体、话术都是全新的，不参与选模型。
     "test": (40000, 49999),
+    # 第二套独立测试集：test 已经给最终配置出过一次数，这套只换实体。
+    "test2": (50000, 59999),
 }
 
 # 各划分的日期范围，互不重叠。退货期是相对天数，模型必须学会算差值而不是记住具体日期。
@@ -99,6 +113,7 @@ DATE_RANGES: dict[str, tuple[date, date]] = {
     "heldout": (date(2027, 1, 1), date(2027, 1, 31)),
     "eval_unseen": (date(2026, 12, 1), date(2026, 12, 31)),
     "test": (date(2027, 6, 1), date(2027, 7, 31)),
+    "test2": (date(2027, 10, 1), date(2027, 11, 30)),
 }
 
 SPLITS = tuple(ORDER_ID_RANGES)
@@ -125,7 +140,9 @@ def user_phrases(seen: list[str], unseen: list[str], test: list[str], split: str
     """
     if split == "eval_unseen":
         return unseen
-    if split == "test":
+    if split in ("test", "test2"):
+        # test2 复用 test 的话术、只换实体：它要解决的是「test 已经出过一次数」，
+        # 话术不是变量，实体才是。
         return test
     return seen
 

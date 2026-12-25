@@ -401,3 +401,42 @@ def test_conditional_d3_waives_get_order_only_when_ineligible(train_tasks, test_
             assert waived == set(), task.task_id
         else:
             assert waived == {"get_order"}, task.task_id
+
+
+@pytest.fixture(scope="module")
+def test2_tasks():
+    """第二套独立测试集的 30 道题（每种组合 2 道），整个模块共用。"""
+    return generate_tasks("test2", per_combo=2)
+
+
+@pytest.mark.parametrize("task_type", list(TaskType))
+@pytest.mark.parametrize("difficulty", [1, 2, 3])
+def test_every_test2_task_is_self_consistent(test2_tasks, task_type, difficulty):
+    """第二套独立测试集也要自洽：标准答案跑不通的题，测出来的分数没有意义。"""
+    tasks = [task for task in test2_tasks if task.task_type is task_type and task.difficulty == difficulty]
+    assert tasks
+    for task in tasks:
+        assert_self_consistent(task)
+
+
+def test_test2_entities_do_not_overlap_any_other_split():
+    """第二套独立测试集的商品、订单号、日期不能和任何已有划分重叠。
+
+    test 已经给最终配置出过一次数；新测试集要是和它共享实体，「再测一遍」就没意义了。
+    """
+    others = {name: generate_tasks(name, per_combo=3) for name in ("train", "eval", "heldout", "eval_unseen", "test")}
+    new = generate_tasks("test2", per_combo=3)
+
+    def products(tasks):
+        return {item.name for task in tasks for order in task.db.orders.values() for item in order.items}
+
+    def order_ids(tasks):
+        return {order.order_id for task in tasks for order in task.db.orders.values()}
+
+    def dates(tasks):
+        return {task.db.current_date for task in tasks}
+
+    for name, tasks in others.items():
+        assert products(new).isdisjoint(products(tasks)), f"test2 与 {name} 的商品重叠"
+        assert order_ids(new).isdisjoint(order_ids(tasks)), f"test2 与 {name} 的订单号重叠"
+        assert dates(new).isdisjoint(dates(tasks)), f"test2 与 {name} 的日期重叠"

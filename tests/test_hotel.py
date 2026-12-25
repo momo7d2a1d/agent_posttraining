@@ -521,3 +521,40 @@ def test_calling_a_tool_on_a_policy_question_fails_the_task():
 
     assert FORBIDDEN_CALL in result.failure_reasons
     assert not result.success
+
+
+@pytest.fixture(scope="module")
+def test2_tasks():
+    """第二套独立测试集的 30 道题（每种组合 2 道），整个模块共用。"""
+    return generate_hotel_tasks("test2", per_combo=2)
+
+
+@pytest.mark.parametrize("task_type", list(TaskType))
+@pytest.mark.parametrize("difficulty", [1, 2, 3])
+def test_every_test2_task_is_self_consistent(test2_tasks, task_type, difficulty):
+    """第二套独立测试集也要自洽。"""
+    tasks = [task for task in test2_tasks if task.task_type is task_type and task.difficulty == difficulty]
+    assert tasks
+    for task in tasks:
+        assert_self_consistent(task)
+
+
+def test_test2_entities_do_not_overlap_any_other_split():
+    """第二套独立测试集的预订号、日期、普通房型不能和任何已有划分重叠。"""
+    others = {
+        name: generate_hotel_tasks(name, per_combo=3) for name in ("train", "eval", "heldout", "eval_unseen", "test")
+    }
+    new = generate_hotel_tasks("test2", per_combo=3)
+
+    def booking_ids(tasks):
+        return {booking.booking_id for task in tasks for booking in task.db.bookings.values()}
+
+    def dates(tasks):
+        return {task.db.current_date for task in tasks}
+
+    ordinary_new = {room for room in ROOM_POOLS["test2"] if room not in NON_REFUNDABLE_ROOMS}
+    for name, tasks in others.items():
+        assert booking_ids(new).isdisjoint(booking_ids(tasks)), f"test2 与 {name} 的预订号重叠"
+        assert dates(new).isdisjoint(dates(tasks)), f"test2 与 {name} 的日期重叠"
+        ordinary = {room for room in ROOM_POOLS[name] if room not in NON_REFUNDABLE_ROOMS}
+        assert ordinary_new.isdisjoint(ordinary), f"test2 与 {name} 的房型重叠"

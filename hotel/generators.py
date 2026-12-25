@@ -46,6 +46,8 @@ ROOM_POOLS: dict[str, list[str]] = {
     "eval_unseen": EVAL_ROOMS,
     # 独立测试集：实体、话术都是全新的，不参与选模型。
     "test": ["海景大床房", "公寓套房", "花园洋房", *NON_REFUNDABLE_ROOMS],
+    # 第二套独立测试集：只换实体。
+    "test2": ["湖景大床房", "复式套房", "森林小屋", *NON_REFUNDABLE_ROOMS],
 }
 
 # 预订号范围。编号前缀是 BK-，和电商的 ORD- 天然不重叠，所以区间可以和电商用同一组数字。
@@ -55,6 +57,7 @@ BOOKING_ID_RANGES: dict[str, tuple[int, int]] = {
     "heldout": (30000, 39999),
     "eval_unseen": (20000, 29999),
     "test": (40000, 49999),
+    "test2": (50000, 59999),
 }
 
 # 日期范围。整体错开电商场景的全部日期（2026-10 ~ 2027-01 和测试集的 2027-06 ~ 07），
@@ -65,6 +68,7 @@ DATE_RANGES: dict[str, tuple[date, date]] = {
     "heldout": (date(2027, 5, 1), date(2027, 5, 31)),
     "eval_unseen": (date(2027, 4, 1), date(2027, 4, 30)),
     "test": (date(2027, 8, 1), date(2027, 9, 30)),
+    "test2": (date(2027, 12, 1), date(2028, 1, 31)),
 }
 
 SPLITS = tuple(BOOKING_ID_RANGES)
@@ -947,7 +951,7 @@ DAYS_FREE = 3
 DAYS_TOO_LATE = 0
 
 
-def _paired_member(booking, rooms, message: str, current_date, index: int, member: str, free: bool) -> HotelTaskSpec:
+def _paired_member(booking, rooms, message: str, current_date, index: int, member: str, free: bool, split: str) -> HotelTaskSpec:
     """造配对题的一个成员。"""
     booking_id = booking.booking_id
     if free:
@@ -967,7 +971,7 @@ def _paired_member(booking, rooms, message: str, current_date, index: int, membe
         expected_bookings = {}
 
     return HotelTaskSpec(
-        task_id=f"{make_task_id(TaskType.CONDITIONAL_BRANCH, 1, 'test', index, prefix=f'paired_{SCENARIO_PREFIX}')}_{member}",
+        task_id=f"{make_task_id(TaskType.CONDITIONAL_BRANCH, 1, split, index, prefix=f'paired_{SCENARIO_PREFIX}')}_{member}",
         task_type=TaskType.CONDITIONAL_BRANCH,
         difficulty=1,
         user_message=message,
@@ -980,7 +984,7 @@ def _paired_member(booking, rooms, message: str, current_date, index: int, membe
     )
 
 
-def generate_paired_hotel_tasks(per_combo: int = 20, seed: int = 0) -> list[HotelTaskSpec]:
+def generate_paired_hotel_tasks(per_combo: int = 20, seed: int = 0, split: str = "test") -> list[HotelTaskSpec]:
     """生成配对题，每对两道：同一笔预订、同一句说法，只差入住日期。
 
     普通题目里「能不能免费取消」是随机抽的，模型答对可能只是运气好。配对题把两个成员摆在一起：
@@ -999,13 +1003,13 @@ def generate_paired_hotel_tasks(per_combo: int = 20, seed: int = 0) -> list[Hote
     """
     tasks: list[HotelTaskSpec] = []
     for index in range(per_combo):
-        rng = random.Random(f"hotel|{seed}|test|paired|{index}")
-        ctx = HotelGenContext(rng=rng, split="test", phrase_rng=rng)
+        rng = random.Random(f"hotel|{seed}|{split}|paired|{index}")
+        ctx = HotelGenContext(rng=rng, split=split, phrase_rng=rng)
         current_date = ctx.random_date()
         rooms = build_rooms(ctx)
         booking_id = new_booking_id(ctx, set())
         # 房型必须是能免费取消的那种：两个成员只差入住日期，房型不能成为另一个变量。
-        room_type = rng.choice(cancellable_rooms("test"))
+        room_type = rng.choice(cancellable_rooms(split))
         nights = rng.randint(1, 3)
         booking = make_booking(
             ctx,
@@ -1026,8 +1030,8 @@ def generate_paired_hotel_tasks(per_combo: int = 20, seed: int = 0) -> list[Hote
         )
 
         first, second = ("a", "b") if rng.random() < 0.5 else ("b", "a")
-        tasks.append(_paired_member(booking, rooms, message, current_date, index, first, free=True))
-        tasks.append(_paired_member(too_late, rooms, message, current_date, index, second, free=False))
+        tasks.append(_paired_member(booking, rooms, message, current_date, index, first, free=True, split=split))
+        tasks.append(_paired_member(too_late, rooms, message, current_date, index, second, free=False, split=split))
     return tasks
 
 
@@ -1088,6 +1092,6 @@ def generate_hotel_tasks(split: str, per_combo: int = 2, seed: int = 0) -> list[
                 rng = random.Random(f"hotel|{seed}|{base_split}|{task_type.value}|{difficulty}|{index}")
                 phrase_rng = random.Random(f"hotel|{seed}|{split}|{task_type.value}|{difficulty}|{index}|phrase")
                 tasks.append(generator(HotelGenContext(rng=rng, split=split, phrase_rng=phrase_rng), index))
-    if split == "test":
-        tasks.extend(generate_paired_hotel_tasks(per_combo=per_combo, seed=seed))
+    if split in ("test", "test2"):
+        tasks.extend(generate_paired_hotel_tasks(per_combo=per_combo, seed=seed, split=split))
     return tasks

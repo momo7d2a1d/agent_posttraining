@@ -70,6 +70,6 @@ def generate_tasks(split: str, per_combo: int = 2, seed: int = 0) -> list[TaskSp
                 rng = random.Random(f"{seed}|{base_split}|{task_type.value}|{difficulty}|{index}")
                 phrase_rng = random.Random(f"{seed}|{split}|{task_type.value}|{difficulty}|{index}|phrase")
                 tasks.append(generator(GenContext(rng=rng, split=split, phrase_rng=phrase_rng), index))
-    if split == "test":
-        tasks.extend(generate_paired_tasks(per_combo=per_combo, seed=seed))
+    if split in ("test", "test2"):
+        tasks.extend(generate_paired_tasks(per_combo=per_combo, seed=seed, split=split))
     return tasks

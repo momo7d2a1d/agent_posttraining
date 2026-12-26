@@ -187,8 +187,9 @@ V2 只研究酒店场景的负迁移怎么修，报告见 4.8。指标都在 `re
 | `reports/v2_g5_train.jsonl`、`v2_g6_train.jsonl` | 1e-5 两臂每次更新的自检记录 | — | 跑在补 `reward_mean` 之前，没有这个字段 |
 | `reports/v2_g5lr4_train_s{0,1}.jsonl`、`v2_g6lr4_train_s{0,1}.jsonl` | 1e-4 两臂两个种子每次更新的自检记录 | — | 有 `reward_mean`；云端那份脚本没有 `mixed_groups` 字段 |
 
-自检默认学习率 1e-6，实际值未落盘。正式学习率按实验记录分档。G5 采用简化在线更新，无概率比裁剪或 KL，轨迹内取 token 均值，批内累加轨迹梯度。酒店逐题差值、区间及退款判定见 `python scripts/audit_pairs.py`。
 | `v2_test2_g3_hotel` / `v2_test2_g3_ecom` | 第二套独立测试集（test2，340 题）上的 30 道示范模型 | `checkpoints/v2_g3_s0/epoch3` | 酒店 95.6% / 违规 0.0%，电商 99.7% / 违规 0.0%，配对题两个场景都是 20 对全对 |
+
+自检默认学习率 1e-6，实际值未落盘。正式学习率按实验记录分档。G5 采用简化在线更新，无概率比裁剪或 KL，轨迹内取 token 均值，批内累加轨迹梯度。酒店逐题差值、区间及退款判定见 `python scripts/audit_pairs.py`。
 
 云端的四份日志（`v2_compare.log`、`v2_lr4_s0.log`、`v2_lr4_s1.log`、`v2_test2b.log`）没有入库。公开日志可以核对以下统计。
 

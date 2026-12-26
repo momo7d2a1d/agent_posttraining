@@ -167,13 +167,15 @@ V2 只研究酒店场景的负迁移怎么修，报告见 4.8。指标都在 `re
 | `v2_g1_hotel` / `v2_g1_ecom` | 基线复测（贪心解码，两个场景） | 最终配置 | 4.8 的对照行 |
 | `v2_g5_hotel` / `v2_g5_ecom` | 正式对照（学习率 1e-5）：在线 GRPO | `checkpoints/v2_g5_s0` | 酒店 90.7% / 违规 6.0%，电商 100.0%；工具调用序列和起点逐题相同 |
 | `v2_g6_hotel` / `v2_g6_ecom` | 正式对照（1e-5）：筛选成功轨迹 SFT | `checkpoints/v2_g6_s0` | 酒店 91.3% / 违规 6.0%，电商 100.0% |
-| `v2_g5lr4_s0_hotel` / `v2_g5lr4_s0_ecom` | 正式对照（1e-4）：在线 GRPO | `checkpoints/v2_g5lr4_s0` | 酒店 91.3% / 违规 8.7%，电商 97.3% / 违规 1.3% |
-| `v2_g6lr4_s0_hotel` / `v2_g6lr4_s0_ecom` | 正式对照（1e-4）：筛选成功轨迹 SFT | `checkpoints/v2_g6lr4_s0` | 酒店 93.3% / 违规 5.3%，电商 98.7% / 违规 0.0% |
+| `v2_g5lr4_s0_hotel` / `v2_g5lr4_s0_ecom` | 正式对照（1e-4）：在线 GRPO，种子 0 | `checkpoints/v2_g5lr4_s0` | 酒店 91.3% / 违规 8.7%，电商 97.3% / 违规 1.3% |
+| `v2_g6lr4_s0_hotel` / `v2_g6lr4_s0_ecom` | 正式对照（1e-4）：筛选成功轨迹 SFT，种子 0 | `checkpoints/v2_g6lr4_s0` | 酒店 93.3% / 违规 5.3%，电商 98.7% / 违规 0.0% |
+| `v2_g5lr4_s1_hotel` / `v2_g5lr4_s1_ecom` | 同上，种子 1（起点相同，只换在线阶段的采样种子） | `checkpoints/v2_g5lr4_s1` | 酒店 78.7% / 违规 3.3%，电商 100.0% |
+| `v2_g6lr4_s1_hotel` / `v2_g6lr4_s1_ecom` | 同上，种子 1 | `checkpoints/v2_g6lr4_s1` | 酒店 96.7% / 违规 2.0%，电商 99.3% |
 | `reports/v2_g5_train.jsonl`、`v2_g6_train.jsonl` | 1e-5 两臂每次更新的自检记录 | — | 跑在补 `reward_mean` 之前，没有这个字段 |
-| `reports/v2_g5lr4_train_s0.jsonl`、`v2_g6lr4_train_s0.jsonl` | 1e-4 两臂每次更新的自检记录 | — | 有 `reward_mean`；云端那份脚本没有 `mixed_groups` 字段 |
+| `reports/v2_g5lr4_train_s{0,1}.jsonl`、`v2_g6lr4_train_s{0,1}.jsonl` | 1e-4 两臂两个种子每次更新的自检记录 | — | 有 `reward_mean`；云端那份脚本没有 `mixed_groups` 字段 |
 | `v2_test2_g3_hotel` / `v2_test2_g3_ecom` | 第二套独立测试集（test2，340 题）上的 30 道示范模型 | `checkpoints/v2_g3_s0/epoch3` | 酒店 95.6% / 违规 0.0%，电商 99.7% / 违规 0.0%，配对题两个场景都是 20 对全对 |
 
-云端的三份日志（`v2_compare.log`、`v2_lr4_s0.log`、`v2_test2b.log`）没有入库，指标和训练记录足够复核。
+云端的四份日志（`v2_compare.log`、`v2_lr4_s0.log`、`v2_lr4_s1.log`、`v2_test2b.log`）没有入库，指标和训练记录足够复核。
 
 训练数据 `data/v2_mix1`（450 电商 + 15 酒店）和 `data/v2_mix2`（450 + 30）不在仓库里，
 用 `python -m datagen.build --per-combo 30 --hotel-per-combo 1 --ecommerce-sft data_regen/sft_train.jsonl --out data/v2_mix1`

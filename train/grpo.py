@@ -18,8 +18,7 @@
 ``--sft-adapter`` 给的是起点策略：按顺序合并进基础模型，再挂一个新的 LoRA 来更新。
 
 ``--mode`` 选更新规则：``grpo`` 用组内相对优势做策略更新，``filtered`` 每组随机挑一条成功轨迹做 SFT。
-两臂用同样的任务、同样的采样种子、同样的更新次数和学习率，只有更新规则不同——这样才能把
-「在线更新值不值得」归因到规则本身。
+两臂共用计划采样预算，实际更新数与可用组数可能不同。每批都写一条记录，包括跳过的批次。
 """
 
 import argparse
@@ -51,17 +50,24 @@ def compute_advantages(rewards: list[int]) -> list[float] | None:
     return [(reward - mean) / std for reward in rewards]
 
 
-def token_logprobs(model, prompt_ids: list[int], generated_ids: list[int], device) -> torch.Tensor:
+def token_logprobs(model, prompt_ids: list[int], generated_ids: list[int], device, temperature: float = 1.0) -> torch.Tensor:
     """当前策略给 ``generated_ids`` 里每个 token 的对数概率。
 
     预测第 t 个 token 用的是第 t-1 个位置的 logits，所以从 prompt 的最后一个位置开始取。
     """
+    if not temperature > 0:
+        raise ValueError("温度必须大于零")
     ids = torch.tensor([prompt_ids + generated_ids], device=device)
     logits = model(input_ids=ids).logits
     start = len(prompt_ids) - 1
     window = logits[0, start : start + len(generated_ids), :].float()
     targets = torch.tensor(generated_ids, device=device).unsqueeze(1)
-    return torch.log_softmax(window, dim=-1).gather(1, targets).squeeze(1)
+    return torch.log_softmax(window / temperature, dim=-1).gather(1, targets).squeeze(1)
+
+
+def policy_logprobs(model, turn: dict, device) -> torch.Tensor:
+    """新旧策略都按采样温度计算。筛选 SFT 的 NLL 始终使用原始 logits。"""
+    return token_logprobs(model, turn["prompt_ids"], turn["generated_ids"], device, turn.get("temperature", 1.0))
 
 
 def turn_loss(model, turn: dict, advantage: float, device) -> torch.Tensor:
@@ -72,7 +78,7 @@ def turn_loss(model, turn: dict, advantage: float, device) -> torch.Tensor:
 
     没做裁剪也没加 KL——先验证最小版本能跑通，裁剪和 KL 是扩训前再定的事。
     """
-    new = token_logprobs(model, turn["prompt_ids"], turn["generated_ids"], device)
+    new = policy_logprobs(model, turn, device)
     old = torch.tensor(turn["logprobs"], dtype=new.dtype, device=device)
     return (-advantage * torch.exp(new - old)).sum()
 
@@ -85,7 +91,7 @@ def reference_logprobs(model, turn: dict, device) -> list[float]:
     分布又很尖，单个 token 的概率实测能差 20% 以上。直接拿它当重要性比值的分母，
     比值会被数值噪声主导——自检里更新前的比值均值是 1，但单个 token 在 0.78~1.27 之间。
     """
-    return token_logprobs(model, turn["prompt_ids"], turn["generated_ids"], device).tolist()
+    return policy_logprobs(model, turn, device).tolist()
 
 
 def turn_nll(model, turn: dict, device) -> torch.Tensor:
@@ -111,7 +117,7 @@ def ratio_stats(model, turns: list[dict], device) -> dict:
     """
     ratios = []
     for turn in turns:
-        new = token_logprobs(model, turn["prompt_ids"], turn["generated_ids"], device)
+        new = policy_logprobs(model, turn, device)
         old = torch.tensor(turn["logprobs"], dtype=new.dtype, device=device)
         ratios.append(torch.exp(new - old))
     if not ratios:
@@ -166,7 +172,7 @@ def main() -> None:
     parser.add_argument("--per-combo", type=int, default=4)
     parser.add_argument("--samples", type=int, default=4, help="每道题采几条轨迹")
     parser.add_argument("--temperature", type=float, default=1.2)
-    parser.add_argument("--updates", type=int, default=5, help="做几次更新")
+    parser.add_argument("--updates", type=int, default=5, help="计划采样批次数，空批不执行优化器更新")
     parser.add_argument("--groups-per-update", type=int, default=4, help="每次更新用几道题")
     parser.add_argument("--learning-rate", type=float, default=1e-6, help="在线更新对学习率很敏感，默认给很小")
     parser.add_argument("--lora-r", type=int, default=16)
@@ -196,6 +202,10 @@ def main() -> None:
     )
     parser.add_argument("--out", default=None, help="把每次更新的自检数字写成 jsonl")
     args = parser.parse_args()
+    if min(args.samples, args.updates, args.groups_per_update) < 1 or not args.temperature > 0:
+        parser.error("样本数、批次数、每批组数和温度必须为正")
+    if args.mode == "grpo" and args.samples < 2:
+        parser.error("GRPO 每组至少需要两条轨迹")
 
     from peft import LoraConfig, PeftModel, get_peft_model
 
@@ -236,6 +246,7 @@ def main() -> None:
     policy.model.to(args.device)
     targets = find_lora_targets(policy.model)
     print(f"LoRA 挂载 {len(targets)} 个线性层", flush=True)
+    torch.manual_seed(args.seed)
     policy.model = get_peft_model(
         policy.model,
         LoraConfig(
@@ -255,10 +266,12 @@ def main() -> None:
     skipped = 0
     used = 0
     cursor = 0
+    optimizer_step = 0
     for update in range(1, args.updates + 1):
         started = time.perf_counter()
-        batch = tasks[cursor : cursor + args.groups_per_update]
-        cursor = (cursor + args.groups_per_update) % max(len(tasks) - args.groups_per_update + 1, 1)
+        # 顺序遍历并在末尾绕回，最后一批不丢题、不缩减计划采样数。
+        batch = [tasks[(cursor + i) % len(tasks)] for i in range(args.groups_per_update)]
+        cursor = (cursor + len(batch)) % len(tasks)
         groups = []
         set_training(policy.model, False)
         # 采样要 KV 缓存才快；更新时关掉省显存。两步是串行的，不会同时占。
@@ -273,16 +286,21 @@ def main() -> None:
             groups.append(attempts)
 
         # 采样完立刻用更新时的前向路径重算参考概率（见 reference_logprobs）。筛选 SFT 不用比值，跳过。
+        sampling_gap_max = None
         if args.mode == "grpo":
             for attempts in groups:
                 for item in attempts:
                     for turn in item["turns"]:
-                        turn["logprobs"] = reference_logprobs(policy.model, turn, args.device)
+                        reference = reference_logprobs(policy.model, turn, args.device)
+                        # 更新前两次整段重算的比值无法反映采样路径的偏差，另记两者最大绝对差。
+                        for sampled, recomputed in zip(turn["logprobs"], reference, strict=True):
+                            sampling_gap_max = max(sampling_gap_max or 0.0, abs(sampled - recomputed))
+                        turn["logprobs"] = reference
         if args.device == "cuda":
             torch.cuda.empty_cache()
         # 更新前：策略还没变，新旧概率比应该正好是 1。这一步必须关着 dropout 算，
         # 否则比值会被 dropout 的噪声带偏，自检就失去意义。
-        want_diagnostics = args.diagnostics == "all" or (args.diagnostics == "first" and update == 1)
+        want_diagnostics = args.diagnostics == "all" or (args.diagnostics == "first" and optimizer_step == 0)
         ratios_before = (
             [ratio_stats(policy.model, item["turns"], args.device) for attempts in groups for item in attempts]
             if want_diagnostics and args.mode == "grpo"
@@ -329,23 +347,21 @@ def main() -> None:
                     trajectory_loss += float(loss.detach())
                 losses.append(trajectory_loss)
                 used += 1
-        if not losses:
-            print(f"第 {update} 次更新：这一批全是全对或全错，没有可用的组，跳过。", flush=True)
-            continue
-
-        grad_norm = float(
-            torch.nn.utils.clip_grad_norm_(
-                [param for param in policy.model.parameters() if param.requires_grad], 1.0
-            )
-        )
-        optimizer.step()
-        if args.device == "cuda":
-            torch.cuda.empty_cache()
+        grad_norm = None
+        if losses:
+            grad_norm = float(torch.nn.utils.clip_grad_norm_(
+                [param for param in policy.model.parameters() if param.requires_grad],
+                1.0, error_if_nonfinite=True,
+            ))
+            optimizer.step()
+            optimizer_step += 1
+            if args.device == "cuda":
+                torch.cuda.empty_cache()
 
         set_training(policy.model, False)
         ratios_after = (
             [ratio_stats(policy.model, item["turns"], args.device) for attempts in groups for item in attempts]
-            if want_diagnostics and args.mode == "grpo"
+            if losses and want_diagnostics and args.mode == "grpo"
             else []
         )
 
@@ -354,18 +370,28 @@ def main() -> None:
 
         all_rewards = [item["reward"] for attempts in groups for item in attempts]
         record = {
-            "update": update,
+            "update": update,  # 保留原批次编号，空批也写日志
+            "did_step": bool(losses),
+            "optimizer_step": optimizer_step,
+            "sampled_trajectories": len(all_rewards),
+            "task_ids": [task.task_id for task in batch],
+            "seed": args.seed,
+            "temperature": args.temperature,
+            "learning_rate": args.learning_rate,
+            "task_version": 2,
+            "evaluation_version": "turn-scoped-v1",
             "mode": args.mode,
             "groups": len(groups),
-            # 这一轮采样出来的平均奖励和有差异的组数：训练有没有在涨，看这两个数最直接。
+            # 不同批次的题目难度可能不同，平均奖励不等于固定评测集成绩。
             "reward_mean": sum(all_rewards) / len(all_rewards) if all_rewards else None,
             "mixed_groups": len(groups) - sum(
                 1 for attempts in groups if compute_advantages([item["reward"] for item in attempts]) is None
             ),
             "used_trajectories": len(losses),
             "positive_advantage": positive_advantage,
-            "loss_mean": sum(losses) / len(losses),
+            "loss_mean": sum(losses) / len(losses) if losses else None,
             "grad_norm": grad_norm,
+            "sampling_logprob_gap_max": sampling_gap_max,
             "ratio_before_mean": _mean(ratios_before, "mean"),
             "ratio_before_min": min((item["min"] for item in ratios_before), default=None),
             "ratio_before_max": max((item["max"] for item in ratios_before), default=None),
@@ -377,7 +403,7 @@ def main() -> None:
         records.append(record)
         print(json.dumps(record, ensure_ascii=False), flush=True)
 
-    print(f"跳过（全对或全错）的组 {skipped} 个，用上的轨迹 {used} 条", flush=True)
+    print(f"共 {args.updates} 批，实际更新 {optimizer_step} 步，跳过 {skipped} 组，使用 {used} 条轨迹", flush=True)
     if args.output:
         out_dir = Path(args.output)
         out_dir.mkdir(parents=True, exist_ok=True)

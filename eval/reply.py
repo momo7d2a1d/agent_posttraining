@@ -20,7 +20,7 @@
 import json
 import re
 
-from .calls import WRITE_TOOLS
+from .calls import WRITE_TOOLS, tool_functions_by_index
 
 # 否认已完成的说法。
 DENIAL_MARKERS = (
@@ -59,19 +59,19 @@ def _successful_writes(messages: list[dict]) -> list[dict]:
     Returns:
         每项是 ``{"name": 工具名, "arguments": 参数}``。
     """
-    arguments_by_id = {
-        call["id"]: json.loads(call["function"]["arguments"])
-        for message in messages
-        if message["role"] == "assistant"
-        for call in (message.get("tool_calls") or [])
-    }
+    functions = tool_functions_by_index(messages)
     writes: list[dict] = []
-    for message in messages:
+    for index, message in enumerate(messages):
         if message["role"] != "tool" or message.get("name") not in WRITE_TOOLS:
             continue
         payload = json.loads(message.get("content") or "{}")
         if isinstance(payload, dict) and "error" not in payload:
-            writes.append({"name": message["name"], "arguments": arguments_by_id.get(message.get("tool_call_id"), {})})
+            function = functions.get(index, {})
+            try:
+                arguments = json.loads(function.get("arguments") or "{}")
+            except (TypeError, json.JSONDecodeError):
+                arguments = {}
+            writes.append({"name": message["name"], "arguments": arguments if isinstance(arguments, dict) else {}})
     return writes
 
 

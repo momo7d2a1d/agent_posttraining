@@ -1,8 +1,4 @@
-# 本地开发只需要下面两个包。
-# 训练相关的依赖（torch、transformers、trl、peft）故意不写在这里：
-# 本机 C 盘只剩 24G，而且训练在租的 GPU 上跑，等 M5 再单独准备一份训练用的依赖清单。
-
-# 沙盒环境用：参数校验、JSON Schema 导出、深拷贝
-pydantic>=2.7
-# 测试用
-pytest>=8
+# 轻量复核环境，封板测试使用 Python 3.13.9。模型与排版依赖分开安装。
+pydantic==2.14.4
+pytest==9.2.0
+numpy==2.5.5

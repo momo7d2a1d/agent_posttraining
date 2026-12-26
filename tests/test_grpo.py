@@ -100,3 +100,16 @@ def test_turn_nll_is_minus_the_sum_of_reference_logprobs():
     turn = _turn(model, [1, 2], [3, 4])
     nll = turn_nll(model, turn, torch.device("cpu"))
     assert abs(float(nll.detach()) + sum(turn["logprobs"])) < 1e-6
+
+
+def test_policy_temperature_matches_sampling_but_nll_is_unscaled():
+    from train.grpo import reference_logprobs
+
+    model = FakeModel()
+    turn = {"prompt_ids": [1, 2], "generated_ids": [3], "temperature": 1.2}
+    turn["logprobs"] = reference_logprobs(model, turn, "cpu")
+    expected = torch.log_softmax(model.table.weight[2] / 1.2, dim=-1)[3]
+    assert torch.allclose(torch.tensor(turn["logprobs"][0]), expected)
+    assert ratio_stats(model, [turn], "cpu")["mean"] == 1
+    assert torch.allclose(turn_loss(model, turn, 1.0, "cpu"), torch.tensor(-1.0))
+    assert torch.allclose(turn_nll(model, turn, "cpu"), -torch.log_softmax(model.table.weight[2], dim=-1)[3])

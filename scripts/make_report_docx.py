@@ -35,7 +35,7 @@ REPORT = Path("docs/REPORT.md")
 OUTPUT = Path("docs/REPORT.docx")
 
 # 封面上的两行信息。报告里没有，写死在这里。
-COVER_METHOD = "模型：Qwen3.5-2B / Qwen3.5-0.8B　·　方法：LoRA SFT + DPO"
+COVER_METHOD = "Qwen3.5-2B / 0.8B　·　LoRA SFT、DPO 与在线多轮 GRPO"
 COVER_DATE = "2026 年 12 月"
 
 # 配色：标题用深蓝，表头底纹用浅蓝，代码块用浅灰。
@@ -150,6 +150,7 @@ def add_caption(document: Document, label: str, text: str) -> None:
     paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
     paragraph.paragraph_format.space_before = Pt(8)
     paragraph.paragraph_format.space_after = Pt(4)
+    paragraph.paragraph_format.keep_with_next = label.startswith("表")
     run = paragraph.add_run(f"{label}　{text}")
     set_cjk_font(run)
     run.font.size = Pt(9)
@@ -257,7 +258,8 @@ def add_toc_page(document: Document, entries: list[tuple[int, str]]) -> None:
     for level, text in entries:
         paragraph = document.add_paragraph()
         paragraph.paragraph_format.left_indent = Cm(0.8 * (level - 1))
-        paragraph.paragraph_format.space_after = Pt(4)
+        paragraph.paragraph_format.space_after = Pt(2)
+        paragraph.paragraph_format.line_spacing = Pt(15)
         add_runs(paragraph, text)
         # 章加粗、节缩进，两级层次一眼能分开。
         if level == 1:
@@ -271,9 +273,14 @@ def add_table(document: Document, rows: list[list[str]]) -> None:
     table.style = "Table Grid"
     table.alignment = WD_TABLE_ALIGNMENT.CENTER
     for row_index, row in enumerate(rows):
+        properties = table.rows[row_index]._tr.get_or_add_trPr()
+        properties.append(OxmlElement("w:cantSplit"))
+        if row_index == 0:
+            properties.append(OxmlElement("w:tblHeader"))
         for column_index, text in enumerate(row):
             cell = table.cell(row_index, column_index)
             paragraph = cell.paragraphs[0]
+            paragraph.paragraph_format.keep_with_next = row_index == 0
             paragraph.paragraph_format.space_after = Pt(2)
             add_runs(paragraph, text)
             for run in paragraph.runs:
@@ -306,6 +313,7 @@ def add_code_block(document: Document, lines: list[str]) -> None:
     """代码块：等宽字体加浅灰底纹。"""
     paragraph = document.add_paragraph()
     paragraph.paragraph_format.left_indent = Cm(0.5)
+    paragraph.paragraph_format.keep_together = True
     paragraph.paragraph_format.space_after = Pt(10)
     shade(paragraph._p, FILL_CODE)
     for index, line in enumerate(lines):
@@ -321,9 +329,9 @@ def add_image(document: Document, number: int, alt: str, path: Path) -> None:
     if not path.exists():
         document.add_paragraph(f"（缺图：{path}）")
         return
-    picture = document.add_picture(str(path), width=Cm(16))
+    document.add_picture(str(path), width=Cm(15.8))
     document.paragraphs[-1].alignment = WD_ALIGN_PARAGRAPH.CENTER
-    picture.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    document.paragraphs[-1].paragraph_format.keep_with_next = True
     add_caption(document, f"图 {number}", alt)
 
 

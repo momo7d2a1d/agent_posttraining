@@ -18,3 +18,10 @@ reports/*/trajectories.jsonl
 
 # 云端带回来的运行日志放在仓库根目录，只在本机留档（logs/ 已经是忽略的）
 /*.log
+
+# 本地重建数据、模型、评测与重判结果
+/work/
+/reports_rejudged/
+/checkpoints/
+/reports/*/*.log
+/reports/*/trajectories.jsonl.*

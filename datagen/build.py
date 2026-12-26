@@ -173,8 +173,8 @@ def build_chosen_sft(dpo_records: list[dict], tools: list[dict]) -> list[dict]:
     """只用偏好对里的正例继续 SFT 的数据（对照组 D）。
 
     每条记录是「这个决策点之前的全部消息 + 正确动作」，和 DPO 用的是同一个决策点、同一个正例。
-    样本数和 DPO 偏好对一样，所以更新次数和正例曝光量都和 DPO 对齐——这样「多训练了
-    一轮正确示范」和「引入了负例」两个因素才能分开。
+    记录数与 DPO 偏好对相同。常规 SFT 也监督历史 assistant 消息，同一动作可能重复计入。
+    使用 train/sft.py --last-action-only 才只监督最后的 chosen 动作。
 
     Args:
         dpo_records: 偏好对列表，取其中的 ``prompt`` 和 ``chosen``。
@@ -233,7 +233,7 @@ def main() -> None:
         "--ecommerce-sft",
         default=None,
         help="混合数据的电商部分直接读这个文件，不重新生成；默认重新生成。"
-             "现有 checkpoint 是用 data/sft_train.jsonl 训的，剂量反应实验要复用同一份",
+             "剂量对照请复用同一版本的电商数据",
     )
     args = parser.parse_args()
 
@@ -266,8 +266,7 @@ def main() -> None:
     if args.hotel_per_combo > 0:
         hotel_tasks = generate_hotel_tasks(args.split, per_combo=args.hotel_per_combo, seed=args.seed)
         if args.ecommerce_sft:
-            # 复用现成的电商数据：重新生成会换掉 90 条政策回答（M5 改过标准答案），
-            # 和现有 checkpoint 的训练数据就不是同一份了。
+            # 不同版本的生成器会改变政策回答或日期，剂量对照应复用同一份电商数据。
             lines = Path(args.ecommerce_sft).read_text(encoding="utf-8").splitlines()
             ecommerce_records = [json.loads(line) for line in lines if line.strip()]
         else:

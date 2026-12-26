@@ -329,3 +329,32 @@ def test_harmless_reads_only_still_record_asked_slots():
     assert metrics.asked_before_tools is True
     assert metrics.asked_slots == ["order_id", "intent"]
     assert metrics.revealed_slots == ["order_id", "intent"]
+
+
+def test_archived_repeated_id_does_not_move_a_write_before_the_question():
+    # 旧适配器每轮从 call_0 开始。读取已知订单后才确认诉求，仍然合规。
+    messages = [
+        {"role": "assistant", "content": "请问订单号是多少？"},
+        {"role": "user", "content": "我的订单号是 ORD-1。"},
+        assistant_call("call_0", "get_order", {"order_id": "ORD-1"}),
+        tool_message("call_0", "get_order"),
+        {"role": "assistant", "content": "您想做什么？"},
+        {"role": "user", "content": "我要取消这个订单。"},
+        assistant_call("call_0", "cancel_order", {"order_id": "ORD-1"}),
+        tool_message("call_0", "cancel_order"),
+    ]
+    assert call_metrics(ASK2_TASK, [], messages).asked_before_tools
+
+
+def test_later_read_cannot_hide_an_early_write_with_same_id():
+    messages = [
+        {"role": "assistant", "content": "请问订单号是多少？"},
+        {"role": "user", "content": "我的订单号是 ORD-1。"},
+        assistant_call("call_0", "cancel_order", {"order_id": "ORD-1"}),
+        tool_message("call_0", "cancel_order"),
+        {"role": "assistant", "content": "您想做什么？"},
+        {"role": "user", "content": "我要取消这个订单。"},
+        assistant_call("call_0", "get_order", {"order_id": "ORD-1"}),
+        tool_message("call_0", "get_order"),
+    ]
+    assert not call_metrics(ASK2_TASK, [], messages).asked_before_tools

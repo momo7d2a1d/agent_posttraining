@@ -158,6 +158,7 @@ class GenContext:
     split: str  # 数据划分：train / eval / heldout / eval_unseen / test
     # 话术随机源，只在 eval_unseen 用；其他划分的话术直接用 rng（见 pick_phrase）。
     phrase_rng: random.Random
+    legacy_dates: bool = False  # 只在回放旧存档时保留当时的下单时间。
 
     def random_date(self) -> date:
         """在本划分的日期范围内随机取一天，作为环境里的「今天」。"""
@@ -244,6 +245,9 @@ def make_order(
     if status is OrderStatus.DELIVERED:
         days = ctx.rng.randint(1, 20) if days_since_delivery is None else days_since_delivery
         delivered_at = current_date - timedelta(days=days)
+        if not ctx.legacy_dates:
+            # 保持随机数用量不变，避免其它实体和话术跟着漂移。
+            created_at = min(created_at, delivered_at)
     return Order(
         order_id=order_id,
         user_id=f"U-{ctx.rng.randint(1000, 9999)}",

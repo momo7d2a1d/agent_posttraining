@@ -26,8 +26,9 @@ from sandbox import Database, Item, Order, OrderStatus, Sandbox, Shipping
 # 测试文件 -> 它 import 时需要的可选依赖。本地开发只装 pydantic 和 pytest
 # （requirements.txt），训练依赖（torch、peft）是可选的。
 OPTIONAL_DEPENDENCIES = {
+    "test_grpo.py": ("torch",),
     "test_train_dataset.py": ("torch",),
-    "test_train_dpo.py": ("torch", "peft"),
+    "test_train_dpo.py": ("torch", "peft", "transformers"),
 }
 
 

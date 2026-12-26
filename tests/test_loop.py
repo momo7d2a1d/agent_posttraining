@@ -189,3 +189,17 @@ def test_parallel_tool_calls_in_one_turn(env):
 
     assert [record.turn for record in traj.tool_calls] == [1, 1]
     assert [message["tool_call_id"] for message in traj.messages if message["role"] == "tool"] == ["c1", "c2"]
+
+
+def test_episode_disambiguates_ids_across_turns_and_within_batch(env):
+    read = call("get_order", {"order_id": "ORD-10001"}, "call_0")
+    model = ScriptedModel([
+        ModelOutput(tool_calls=[read]),
+        ModelOutput(tool_calls=[read, read]),
+        ModelOutput(content="查到了。"),
+    ])
+    traj = run_episode(env, model, SYSTEM, "查订单")
+    ids = [c["id"] for m in traj.messages for c in m.get("tool_calls", [])]
+    assert len(set(ids)) == 3
+    assert ids == [m["tool_call_id"] for m in traj.messages if m["role"] == "tool"]
+    assert read.id == "call_0"

@@ -7,6 +7,7 @@
 """
 
 import json
+from collections import defaultdict, deque
 from dataclasses import dataclass, field
 
 from sandbox import ToolCallRecord
@@ -39,6 +40,30 @@ class CallMetrics:
     forbidden: list[str] = field(default_factory=list)  # 出现的禁止调用，每条一句描述
 
 
+def tool_functions_by_index(messages: list[dict]) -> dict[int, dict]:
+    """只在当前 assistant 轮内匹配请求和回执，以消息下标标识每一次调用。
+
+    旧轨迹常常每轮复用 call_0，同一轮内按 ID 匹配，重复 ID 按执行顺序消费。
+    不让后续请求改写历史，也不把孤立回执绑定到上轮请求。
+    """
+    pending = defaultdict(deque)
+    matched = {}
+    for index, message in enumerate(messages):
+        if message["role"] != "tool":
+            pending.clear()
+            if message["role"] == "assistant":
+                for call in message.get("tool_calls") or []:
+                    if call.get("id") and call.get("function"):
+                        pending[call["id"]].append(call["function"])
+            continue
+        queue = pending.get(message.get("tool_call_id"))
+        if queue:
+            function = queue.popleft()
+            if not message.get("name") or message["name"] == function.get("name"):
+                matched[index] = function
+    return matched
+
+
 def _first_acting_index(messages: list[dict]) -> int | None:
     """第一次「动手」的消息下标：写操作，或用到用户还没给过的信息的调用。
 
@@ -48,12 +73,7 @@ def _first_acting_index(messages: list[dict]) -> int | None:
 
     消息里拿不到这次调用的参数时按最保守的算：当作动手，和「第一次工具调用就算」的旧口径一致。
     """
-    functions = {
-        call["id"]: call["function"]
-        for message in messages
-        if message["role"] == "assistant"
-        for call in (message.get("tool_calls") or [])
-    }
+    functions = tool_functions_by_index(messages)
     told = ""
     for index, message in enumerate(messages):
         if message["role"] == "user":
@@ -61,12 +81,12 @@ def _first_acting_index(messages: list[dict]) -> int | None:
             continue
         if message["role"] != "tool":
             continue
-        function = functions.get(message.get("tool_call_id"))
+        function = functions.get(index)
         if function is None or function.get("name") in WRITE_TOOLS:
             return index
         try:
             arguments = json.loads(function.get("arguments") or "{}")
-        except json.JSONDecodeError:
+        except (TypeError, json.JSONDecodeError):
             return index
         if not isinstance(arguments, dict):
             return index

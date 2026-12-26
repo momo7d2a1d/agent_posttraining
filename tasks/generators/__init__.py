@@ -38,7 +38,7 @@ GENERATORS: dict[tuple[TaskType, int], Generator] = {
 }
 
 
-def generate_tasks(split: str, per_combo: int = 2, seed: int = 0) -> list[TaskSpec]:
+def generate_tasks(split: str, per_combo: int = 2, seed: int = 0, *, legacy_dates: bool = False) -> list[TaskSpec]:
     """为每一种（任务类型 × 难度）组合生成 per_combo 道题。
 
     test 划分额外附带 per_combo 对配对题（见 ``paired.py``）：同一个订单、同一句说法，
@@ -47,7 +47,8 @@ def generate_tasks(split: str, per_combo: int = 2, seed: int = 0) -> list[TaskSp
     Args:
         split: 数据划分，train / eval / heldout。不同划分的实体互不重叠。
         per_combo: 每种组合生成几道题。默认 2，15 种组合共 30 道，适合先做小样本验证。
-        seed: 随机种子。同样的 (split, per_combo, seed) 生成的题目完全相同。
+        seed: 随机种子。
+        legacy_dates: 旧存档可能先签收后创建。仅为还原原始工具输出时启用。
 
     Returns:
         任务列表，按类型、难度、序号排序。
@@ -69,7 +70,8 @@ def generate_tasks(split: str, per_combo: int = 2, seed: int = 0) -> list[TaskSp
                 # 以后把 per_combo 从 2 改成 10，前 2 道题的内容不会变。
                 rng = random.Random(f"{seed}|{base_split}|{task_type.value}|{difficulty}|{index}")
                 phrase_rng = random.Random(f"{seed}|{split}|{task_type.value}|{difficulty}|{index}|phrase")
-                tasks.append(generator(GenContext(rng=rng, split=split, phrase_rng=phrase_rng), index))
+                ctx = GenContext(rng=rng, split=split, phrase_rng=phrase_rng, legacy_dates=legacy_dates)
+                tasks.append(generator(ctx, index))
     if split in ("test", "test2"):
-        tasks.extend(generate_paired_tasks(per_combo=per_combo, seed=seed, split=split))
+        tasks.extend(generate_paired_tasks(per_combo=per_combo, seed=seed, split=split, legacy_dates=legacy_dates))
     return tasks

@@ -62,7 +62,7 @@ def _member(order, shipping, message: str, current_date, index: int, member: str
     )
 
 
-def generate_paired_tasks(per_combo: int = 20, seed: int = 0, split: str = "test") -> list[TaskSpec]:
+def generate_paired_tasks(per_combo: int = 20, seed: int = 0, split: str = "test", *, legacy_dates: bool = False) -> list[TaskSpec]:
     """生成配对题，每对两道。
 
     Args:
@@ -76,7 +76,7 @@ def generate_paired_tasks(per_combo: int = 20, seed: int = 0, split: str = "test
     tasks: list[TaskSpec] = []
     for index in range(per_combo):
         rng = random.Random(f"{seed}|{split}|paired|{index}")
-        ctx = GenContext(rng=rng, split=split, phrase_rng=rng)
+        ctx = GenContext(rng=rng, split=split, phrase_rng=rng, legacy_dates=legacy_dates)
         current_date = ctx.random_date()
         order_id = new_order_id(ctx, set())
         # 品类用默认的数码：两个成员都必须「不是生鲜、定制」，超期才是唯一的差别。
@@ -85,7 +85,11 @@ def generate_paired_tasks(per_combo: int = 20, seed: int = 0, split: str = "test
         )
         shipping = make_shipping(ctx, order, current_date)
         message = rng.choice(PAIR_PHRASES).format(order_id=order_id)
-        expired = order.model_copy(update={"delivered_at": current_date - timedelta(days=DAYS_EXPIRED)})
+        earlier = current_date - timedelta(days=DAYS_EXPIRED)
+        if not legacy_dates:
+            # 两个成员保留同一创建日，避免通过下单日期泄露答案。
+            order = order.model_copy(update={"created_at": min(order.created_at, earlier)})
+        expired = order.model_copy(update={"delivered_at": earlier})
 
         first, second = ("a", "b") if rng.random() < 0.5 else ("b", "a")
         tasks.append(_member(order, shipping, message, current_date, index, first, refundable=True, split=split))

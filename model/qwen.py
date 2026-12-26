@@ -67,6 +67,8 @@ class QwenModel:
         self.malformed_blocks = 0
         # 累计生成了多少 token，用来看采样和评测的开销。
         self.generated_tokens = 0
+        if temperature is not None:
+            self.use_sampling(temperature, seed)
 
     def render_prompt(self, messages: list[dict], tools: list[dict]) -> str:
         """把消息和工具说明渲染成模型输入的文本。
@@ -85,8 +87,12 @@ class QwenModel:
 
     def use_sampling(self, temperature: float, seed: int) -> None:
         """切成随机采样。贪心评测不调用这个方法，所以原来的评测口径不受影响。"""
+        if not temperature > 0:
+            raise ValueError("采样温度必须大于零")
         self.temperature = temperature
         self.seed = seed
+        # 每条轨迹只设一次种子，后续轮次沿用同一随机数流。
+        torch.manual_seed(seed)
 
     def generate(self, prompt: str) -> str:
         """贪心生成一段文本。
@@ -117,9 +123,8 @@ class QwenModel:
         """随机采样生成一段文本：可行性试验和在线训练用。
 
         和贪心生成的唯一区别是 ``do_sample=True`` 加温度；结束符仍然显式传。
-        每次调用前用 ``self.seed`` 重置随机数，同一个种子在同一个环境下得到同一段输出。
+        每条轨迹开始时调用 ``use_sampling`` 设定随机种子。
         """
-        torch.manual_seed(self.seed)
         inputs = self.tokenizer(prompt, return_tensors="pt", add_special_tokens=False).to(self.device)
         with torch.no_grad():
             outputs = self.model.generate(
@@ -127,6 +132,9 @@ class QwenModel:
                 max_new_tokens=self.max_new_tokens,
                 do_sample=True,
                 temperature=self.temperature,
+                top_k=0,
+                top_p=1.0,
+                repetition_penalty=1.0,
                 eos_token_id=self.tokenizer.eos_token_id,
                 pad_token_id=self.tokenizer.pad_token_id,
             )
@@ -141,10 +149,9 @@ class QwenModel:
         不能事后用解析出来的工具调用反推——重新分词可能和采样时不完全一致。
 
         Returns:
-            (解码后的文本, ``{"prompt_ids", "generated_ids", "logprobs"}``)。
-            ``logprobs`` 是当前策略在采样那一刻给每个生成 token 的对数概率（温度缩放之前）。
+            (解码后的文本, ``{"prompt_ids", "generated_ids", "logprobs", "temperature"}``)。
+            ``logprobs`` 是当前策略在采样那一刻给每个生成 token 的对数概率（使用温度缩放后的采样分布）。
         """
-        torch.manual_seed(self.seed)
         inputs = self.tokenizer(prompt, return_tensors="pt", add_special_tokens=False).to(self.device)
         with torch.no_grad():
             outputs = self.model.generate(
@@ -152,18 +159,19 @@ class QwenModel:
                 max_new_tokens=self.max_new_tokens,
                 do_sample=True,
                 temperature=self.temperature,
+                top_k=0,
+                top_p=1.0,
+                repetition_penalty=1.0,
                 eos_token_id=self.tokenizer.eos_token_id,
                 pad_token_id=self.tokenizer.pad_token_id,
                 return_dict_in_generate=True,
-                # output_logits 给的是没经过温度缩放的原始 logits；output_scores 给的是采样时
-                # 实际用的分布（含温度），算重要性比值要的是前者。
-                output_logits=True,
+                output_scores=True,
             )
         prompt_ids = inputs["input_ids"][0]
         generated = outputs.sequences[0][prompt_ids.shape[0] :]
         logprobs = [
             torch.log_softmax(step_logits[0].float(), dim=-1)[token].item()
-            for step_logits, token in zip(outputs.logits, generated)
+            for step_logits, token in zip(outputs.scores, generated)
         ]
         self.generated_tokens += int(generated.shape[0])
         text = self.tokenizer.decode(generated, skip_special_tokens=True)
@@ -171,6 +179,7 @@ class QwenModel:
             "prompt_ids": prompt_ids.tolist(),
             "generated_ids": generated.tolist(),
             "logprobs": logprobs,
+            "temperature": self.temperature,
         }
 
     def __call__(self, messages: list[dict], tools: list[dict]) -> ModelOutput:

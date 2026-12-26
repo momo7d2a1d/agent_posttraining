@@ -4,8 +4,7 @@
 
     python scripts/make_figures.py
 
-读 ``reports/*/metrics.json``，写到 ``docs/figures/``。指标文件已经进了版本库，
-所以任何人克隆仓库后都能重新生成这三张图，不依赖云端或本机特有的文件。
+读取原始运行与封板重判指标。默认复现封板主图，可另行生成历史主图。
 
 三张图分别对应报告里的三段结论：
 
@@ -14,27 +13,34 @@
 3. ``mixing_dose.png``：混入多少酒店题最合适——违规率能清零，但有甜点。
 
 后两张图用的是存档的单次运行（报告 4.4.2、4.4.3），六组对照没有重跑酒店和混合数据这两组。
-主图读的是 ``reports_rejudged/`` 里重判后的指标（2026-12-23 调了评估口径，见报告 3.3）；
-那个目录不在时退回 ``reports/`` 并打印提示。
+主图默认读 evidence/turn-scoped-v1。--historical 另存 12 月 23 日主图。
 """
 
+import argparse
 import json
 from pathlib import Path
 from statistics import mean
 
-import matplotlib
 
 # 无界面环境（CI、服务器）下也要能出图，所以用非交互后端。
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
+
 
 REPORTS = Path("reports")
-REJUDGED = Path("reports_rejudged")
+REJUDGED = Path("evidence/turn-scoped-v1")
 FIGURES = Path("docs/figures")
 
-# 图表里的中文靠系统字体。SimHei 和微软雅黑 Windows 自带，其他系统回退到 DejaVu。
-plt.rcParams["font.sans-serif"] = ["SimHei", "Microsoft YaHei", "DejaVu Sans"]
-plt.rcParams["axes.unicode_minus"] = False
+def _pyplot():
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    plt.rcParams["font.sans-serif"] = [
+        "SimHei", "Microsoft YaHei", "Noto Sans CJK SC", "WenQuanYi Zen Hei", "Noto Sans CJK JP", "DejaVu Sans"
+    ]
+    plt.rcParams["axes.unicode_minus"] = False
+    return plt
+
 
 # 六组对照（报告 4.7）：A、B 不训练，C~F 各 3 个种子，画的是均值。
 # 每项是（组名，见过说法的运行名列表，没见过说法的运行名列表）。
@@ -80,13 +86,17 @@ def load(report: str) -> dict:
     return json.loads((REPORTS / report / "metrics.json").read_text(encoding="utf-8"))
 
 
-def load_rejudged(report: str) -> dict:
-    """读重判后的指标；``reports_rejudged/`` 里没有这份时退回原始指标并打印提示。"""
-    path = REJUDGED / report / "metrics.json"
-    if not path.exists():
-        print(f"  注意：{path} 不存在，主图这一项退回用 {REPORTS}/{report}（旧口径）")
-        return load(report)
-    return json.loads(path.read_text(encoding="utf-8"))
+def main_scores(snapshot=REJUDGED):
+    """六组必须来自同一完整快照，缺文件或版本不一致直接报错。"""
+    def score(name):
+        data = json.loads((snapshot / name / "metrics.json").read_text(encoding="utf-8"))
+        if not data.get("rejudged") or data.get("n_tasks") != 150:
+            raise ValueError(f"{name} 不属于六组重判评测")
+        if snapshot == REJUDGED and data.get("evaluation_version") != "turn-scoped-v1":
+            raise ValueError(f"{name} 评估版本不匹配")
+        return data["task_success_rate"]
+
+    return [[mean(score(name) for name in group[index]) for group in MAIN_GROUPS] for index in (1, 2)]
 
 
 def _label_bars(axis, bars, values) -> None:
@@ -101,12 +111,14 @@ def _label_bars(axis, bars, values) -> None:
         )
 
 
-def figure_main_results() -> None:
-    """图 1：六组对照的任务完成率，分「见过的说法」和「没见过的说法」两组。"""
+def figure_main_results(historical=False) -> None:
+    """历史主图独立写出，避免覆盖正文引用的封板图。"""
+    snapshot = Path("evidence/reports_rejudged") if historical else REJUDGED
+    seen, unseen = main_scores(snapshot)
+    filename = "main_results_1223.png" if historical else "main_results.png"
+    plt = _pyplot()
     figure, axis = plt.subplots(figsize=(9.5, 4.4))
     positions = range(len(MAIN_GROUPS))
-    seen = [mean(load_rejudged(report)["task_success_rate"] for report in eval_runs) for _, eval_runs, _ in MAIN_GROUPS]
-    unseen = [mean(load_rejudged(report)["task_success_rate"] for report in unseen_runs) for _, _, unseen_runs in MAIN_GROUPS]
 
     first = [position - 0.2 for position in positions]
     second = [position + 0.2 for position in positions]
@@ -120,14 +132,16 @@ def figure_main_results() -> None:
     axis.grid(axis="y", alpha=0.3)
     axis.legend(loc="upper left", fontsize=8)
 
-    figure.suptitle("六组对照（2B，C~F 为 3 个种子的均值）：只用正例继续 SFT 最好，两种 DPO 都不如它")
+    version = "12 月 23 日重判" if historical else "封板重判"
+    figure.suptitle(f"六组对照（2B，{version}指标，C 至 F 为 3 个种子的均值）")
     figure.tight_layout()
-    figure.savefig(FIGURES / "main_results.png", dpi=150)
+    figure.savefig(FIGURES / filename, dpi=150)
     plt.close(figure)
 
 
 def figure_hotel_transfer() -> None:
     """图 2：只在电商上训练、零样本评测酒店场景——完成率和策略违规率一起看。"""
+    plt = _pyplot()
     figure, axes = plt.subplots(1, 2, figsize=(11, 4.2), sharey=True)
     for axis, (scale, runs) in zip(axes, HOTEL_RUNS.items()):
         positions = range(len(runs))
@@ -155,6 +169,7 @@ def figure_hotel_transfer() -> None:
 
 def figure_mixing_dose() -> None:
     """图 3：混入的酒店题数量对两个场景的影响——违规率清零有甜点。"""
+    plt = _pyplot()
     figure, axes = plt.subplots(1, 2, figsize=(11, 4.2), sharey=True)
     for axis, (scale, runs) in zip(axes, MIX_RUNS.items()):
         amounts = [amount for amount, _, _ in runs]
@@ -182,7 +197,14 @@ def figure_mixing_dose() -> None:
 
 def main() -> None:
     """生成全部图表，并打印每个文件的位置。"""
+    parser = argparse.ArgumentParser(description="复现六组对照与迁移图")
+    parser.add_argument("--historical", action="store_true", help="仅输出 12 月 23 日版本主图")
+    args = parser.parse_args()
     FIGURES.mkdir(parents=True, exist_ok=True)
+    if args.historical:
+        figure_main_results(historical=True)
+        print(FIGURES / "main_results_1223.png")
+        return
     figure_main_results()
     figure_hotel_transfer()
     figure_mixing_dose()

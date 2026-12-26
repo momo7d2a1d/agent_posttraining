@@ -117,6 +117,7 @@ def main() -> None:
     parser.add_argument("--lora-dropout", type=float, default=0.05, help="LoRA 的 dropout")
     parser.add_argument("--seed", type=int, default=0, help="随机种子")
     parser.add_argument("--max-steps", type=int, default=None, help="只训练这么多步就停，验证环境用")
+    parser.add_argument("--last-action-only", action="store_true", help="只监督末动作，与 DPO 正例共享掩码")
     args = parser.parse_args()
 
     random.seed(args.seed)
@@ -124,7 +125,8 @@ def main() -> None:
 
     tokenizer = AutoTokenizer.from_pretrained(args.model_path)
     tools = load_tools(args.tools)
-    dataset = SFTDataset(args.data, tokenizer, tools, max_length=args.max_length)
+    dataset = SFTDataset(args.data, tokenizer, tools, max_length=args.max_length, last_action_only=args.last_action_only)
+    print("监督范围：", "仅末动作" if args.last_action_only else "全部 assistant 轮次")
     print(f"数据集：{len(dataset)} 条", flush=True)
 
     # 先统计序列长度：如果大量样本被截断，训练会丢掉后几轮 assistant 的监督信号。
@@ -132,6 +134,8 @@ def main() -> None:
     lengths = [dataset.untruncated_length(index) for index in range(len(dataset))]
     print(f"序列长度：最短 {min(lengths)}，最长 {max(lengths)}，平均 {sum(lengths) / len(lengths):.0f}", flush=True)
     truncated = sum(1 for length in lengths if length > args.max_length)
+    if truncated and args.last_action_only:
+        parser.error(f"{truncated} 条样本会截断末动作，请增大 --max-length")
     if truncated:
         print(f"警告：{truncated} 条序列超过 {args.max_length}，会被截断", flush=True)
 

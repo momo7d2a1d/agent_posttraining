@@ -165,6 +165,8 @@ def main() -> None:
             "generated_tokens": model.generated_tokens,
             "malformed_tool_calls": model.malformed_blocks,
             "scenario": args.scenario,
+            "task_version": 2,
+            "evaluation_version": "turn-scoped-v1",
             "split": args.split,
             "per_combo": args.per_combo,
             "samples": args.samples,

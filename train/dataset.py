@@ -95,12 +95,26 @@ def _mask_spans(offsets: list[tuple[int, int]], input_ids: list[int], spans: lis
     return labels
 
 
-def encode_with_mask(tokenizer, messages: list[dict], tools: list[dict]) -> dict:
+def _encode_action(tokenizer, prefix: str, full: str) -> dict:
+    """末动作 SFT 与 DPO 共用前缀检查和标签边界，保留结束符，排除末尾换行。"""
+    if not full.startswith(prefix):
+        raise ValueError("动作的渲染结果和 prompt 对不上，模板行为和预期不一致")
+    encoding = tokenizer(full, add_special_tokens=False, return_offsets_mapping=True)
+    ids = encoding["input_ids"]
+    spans = [(len(prefix), len(full.removesuffix("\n")))]
+    labels = _mask_spans(encoding["offset_mapping"], ids, spans)
+    if all(label == IGNORE_INDEX for label in labels):
+        raise ValueError("末动作没有可监督的 token")
+    return {"input_ids": ids, "labels": labels}
+
+
+def encode_with_mask(tokenizer, messages: list[dict], tools: list[dict], *, last_action_only: bool = False) -> dict:
     """渲染一条轨迹并生成标签掩码。
 
     Args:
         tokenizer: 分词器，必须是 fast tokenizer（要用 offset mapping）。
         messages: 一条完整轨迹的消息，工具调用的参数可以是 JSON 字符串。
+        last_action_only: 只监督最后一条 assistant 消息，用于与偏好对的正例对齐。
         tools: 工具说明。
 
     Returns:
@@ -109,6 +123,11 @@ def encode_with_mask(tokenizer, messages: list[dict], tools: list[dict]) -> dict
     """
     converted = to_template_messages(messages)
     full = _render(tokenizer, converted, tools, add_generation_prompt=False)
+    if last_action_only:
+        if not converted or converted[-1]["role"] != "assistant":
+            raise ValueError("末动作监督要求最后一条消息为 assistant")
+        prefix = _render(tokenizer, converted[:-1], tools, add_generation_prompt=True)
+        return _encode_action(tokenizer, prefix, full)
     encoding = tokenizer(full, add_special_tokens=False, return_offsets_mapping=True)
     input_ids = encoding["input_ids"]
     assistant_count = sum(1 for message in converted if message["role"] == "assistant")
@@ -125,15 +144,20 @@ class SFTDataset(Dataset):
         tools: 工具说明。记录自带 ``tools`` 时以记录为准（混合场景的数据用它），
             没有时用这份默认说明。
         max_length: 超过这个长度的序列会被截断。
+        last_action_only: 仅监督末动作，与 DPO 正例对照时使用，超长样本直接报错。
     """
 
-    def __init__(self, path: str | Path, tokenizer, tools: list[dict], max_length: int = 2048) -> None:
+    def __init__(
+        self, path: str | Path, tokenizer, tools: list[dict], max_length: int = 2048,
+        *, last_action_only: bool = False,
+    ) -> None:
         """读取 jsonl 并记下分词器、工具说明和最大长度。"""
         lines = Path(path).read_text(encoding="utf-8").splitlines()
         self.records = [json.loads(line) for line in lines if line.strip()]
         self.tokenizer = tokenizer
         self.tools = tools
         self.max_length = max_length
+        self.last_action_only = last_action_only
 
     def __len__(self) -> int:
         """数据集里的轨迹条数。"""
@@ -147,14 +171,20 @@ class SFTDataset(Dataset):
         所以当时没暴露出来。
         """
         record = self.records[index]
-        encoded = encode_with_mask(self.tokenizer, record["messages"], record.get("tools", self.tools))
+        encoded = encode_with_mask(
+            self.tokenizer, record["messages"], record.get("tools", self.tools), last_action_only=self.last_action_only
+        )
         return len(encoded["input_ids"])
 
     def __getitem__(self, index: int) -> dict:
         """返回一条样本的 ``input_ids`` 和 ``labels``（已截断）。"""
         record = self.records[index]
         # 混合场景的数据里电商和酒店样本在同一个文件，工具说明必须跟着样本走。
-        encoded = encode_with_mask(self.tokenizer, record["messages"], record.get("tools", self.tools))
+        encoded = encode_with_mask(
+            self.tokenizer, record["messages"], record.get("tools", self.tools), last_action_only=self.last_action_only
+        )
+        if self.last_action_only and len(encoded["input_ids"]) > self.max_length:
+            raise ValueError(f"样本 {index} 超长，末动作监督不可截断，请增大 max_length")
         input_ids = encoded["input_ids"][: self.max_length]
         labels = encoded["labels"][: self.max_length]
         return {"input_ids": torch.tensor(input_ids), "labels": torch.tensor(labels)}
@@ -181,18 +211,7 @@ def encode_dpo_pair(tokenizer, record: dict, tools: list[dict]) -> dict:
     for key in ("chosen", "rejected"):
         messages = prompt_messages + to_template_messages(record[key])
         full = _render(tokenizer, messages, tools, add_generation_prompt=False)
-        if not full.startswith(prefix):
-            raise ValueError(f"{key} 的渲染结果和 prompt 对不上，模板行为和预期不一致")
-        encoding = tokenizer(full, add_special_tokens=False, return_offsets_mapping=True)
-        input_ids = encoding["input_ids"]
-        offsets = encoding["offset_mapping"]
-        labels = [IGNORE_INDEX] * len(input_ids)
-        # full 以 <|im_end|>\n 结尾：要算到 <|im_end|> 为止，末尾的换行不算。
-        start, end = len(prefix), len(full) - 1
-        for position, (begin, stop) in enumerate(offsets):
-            if begin >= start and stop <= end:
-                labels[position] = input_ids[position]
-        encoded[key] = {"input_ids": input_ids, "labels": labels}
+        encoded[key] = _encode_action(tokenizer, prefix, full)
     return encoded
 
 

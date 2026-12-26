@@ -211,3 +211,13 @@ def test_evaluator_records_reply_violations_without_changing_success():
     result = evaluate(task, trajectory, env.db)
     assert result.success is True
     assert result.reply_violations == [REPLY_DENIES_DONE]
+
+
+def test_later_failed_refund_does_not_override_amount_in_a_previous_turn():
+    messages = conversation(
+        *refunded(299, call_id="call_0"),
+        write_call("call_0", "apply_refund", {"order_id": ORDER_ID, "amount": 88}),
+        tool_result("call_0", "apply_refund", {"error": {"code": "ALREADY_REFUNDED"}}),
+    )
+    assert check_reply(messages, "退款成功，金额为299元。") == []
+    assert check_reply(messages, "退款成功，金额为88元。") == [REPLY_ENTITY_MISMATCH]

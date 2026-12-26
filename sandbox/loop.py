@@ -131,6 +131,8 @@ def run_episode(
     ]
     # 模型看到的上下文带着少示例；记下来的轨迹不带（见 run_episode 的说明）。
     context = list(prefix)
+    # 适配器可在每次生成时从 call_0 重新编号，示例中也可能已经有同名调用。
+    used_ids = {c["id"] for m in prefix for c in (m.get("tool_calls") or [])}
     records: list[ToolCallRecord] = []
     final_reply: str | None = None
     stopped_reason = "max_turns"
@@ -143,16 +145,25 @@ def run_episode(
         # 这是 OpenAI 消息格式的要求，Qwen3 的 chat template 也按这个格式解析。
         assistant_message: dict = {"role": "assistant", "content": output.content}
         if output.tool_calls:
+            ids = []
+            for call in output.tool_calls:
+                call_id = call.id
+                suffix = 0
+                while not call_id or call_id in used_ids:
+                    suffix += 1
+                    call_id = f"{call.id or 'call'}_{suffix}"
+                used_ids.add(call_id)
+                ids.append(call_id)
             assistant_message["tool_calls"] = [
                 {
-                    "id": call.id,
+                    "id": call_id,
                     "type": "function",
                     "function": {
                         "name": call.name,
                         "arguments": json.dumps(call.arguments, ensure_ascii=False),
                     },
                 }
-                for call in output.tool_calls
+                for call, call_id in zip(output.tool_calls, ids)
             ]
         context.append(assistant_message)
 
@@ -167,14 +178,14 @@ def run_episode(
             continue
 
         # 模型可能在一轮里提出多个工具调用，逐个执行并回填。
-        for call in output.tool_calls:
+        for call, call_id in zip(output.tool_calls, ids):
             result = env.execute(call.name, call.arguments)
             records.append(ToolCallRecord(turn=turns, name=call.name, arguments=call.arguments, result=result))
             context.append(
                 {
                     "role": "tool",
                     "name": call.name,
-                    "tool_call_id": call.id,
+                    "tool_call_id": call_id,
                     "content": result.to_message_content(),
                 }
             )

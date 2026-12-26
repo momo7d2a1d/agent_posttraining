@@ -148,3 +148,24 @@ def test_mask_never_includes_the_think_block():
     for messages in (MESSAGES, MULTI_USER_MESSAGES):
         text = trained_text(encode_with_mask(FakeTokenizer(), messages, TOOLS))
         assert "<think>" not in text
+
+
+def test_last_action_supervision_matches_dpo_chosen(tmp_path):
+    import pytest
+
+    from train.dataset import encode_dpo_pair
+
+    tokenizer = FakeTokenizer()
+    for messages in (MESSAGES, MULTI_USER_MESSAGES, MULTI_USER_MESSAGES[:-2]):
+        pair = {"prompt": messages[:-1], "chosen": messages[-1:], "rejected": MESSAGES[-1:]}
+        chosen = encode_dpo_pair(tokenizer, pair, TOOLS)["chosen"]
+        assert encode_with_mask(tokenizer, messages, TOOLS, last_action_only=True) == chosen
+        assert trained_text(chosen).count("<|im_end|>") == 1
+
+    path = tmp_path / "positive.jsonl"
+    path.write_text(json.dumps({"messages": MESSAGES}), encoding="utf-8")
+    assert trained_text(SFTDataset(path, tokenizer, TOOLS, last_action_only=True)[0]) == "您的订单待发货。<|im_end|>"
+    with pytest.raises(ValueError, match="截断"):
+        SFTDataset(path, tokenizer, TOOLS, max_length=2, last_action_only=True)[0]
+    with pytest.raises(ValueError, match="assistant"):
+        encode_with_mask(tokenizer, MESSAGES[:-1], TOOLS, last_action_only=True)
